@@ -57,6 +57,24 @@ SEAMLESS = ("ground_", "water_", "ice_")
 #: 한 칸을 통째로 차지하는 갈래. 윤곽선이 곧 생김새라 그대로 둔다.
 BLOCKY = ("brick_intact", "brick_damage", "steel_", "forest_")
 
+#: 흰 테두리를 벗기는 깊이(원본 px).
+RIM = 4
+#: 훈장은 윤곽선이 군데군데 끊겨 있어 4 부터 은색 날개가 파인다.
+MEDAL_RIM = 3
+#: 크림색 번짐이 두껍게 둘린 조각. 이 깊이를 다른 그림에 쓰면 회색 금속이 뚫린다.
+GLOW_RIM = 12
+GLOWING = ("victory_banner", "game_over_banner", "primary_action_button")
+
+#: COM 탱크의 평균 밝기(알파 200 초과). 원본이 플레이어(약 80)보다 훨씬 어두워
+#: 어두운 바닥에 묻힌다.
+ENEMY_TONE = 90
+
+#: 원본의 **세로** 자리를 그대로 두는 낱장. 화면 코드가 치우친 높이를 재서
+#: 글자를 얹고 있다(`LobbyScene` 의 `*_TEXT_CENTER`). 가로는 사각형 가운데를
+#: 쓰므로 가로만 가운데로 옮긴다.
+KEEP_HEIGHT = ("title_plate", "primary_button_normal", "secondary_button",
+              "player_slot_")
+
 
 def family_of(name):
     return name.split("_")[0]
@@ -78,8 +96,11 @@ def build_terrain(entries):
         family = family_of(name)
         insets[family] = max(insets.get(family, 0), A.tile_inset(probe))
 
+    # 바닥·벽·숲·벽돌은 원본 그대로 쓰고, 본진과 소품만 흰 테두리를 벗긴다.
+    washed = A.unmatte_white(sheet, f"{A.CLEAN}/terrain.png", RIM)
+
     base_names = [n for n in names if n.startswith("base_")]
-    A.make_framed(sheet, [by_name[n] for n in base_names],
+    A.make_framed(washed, [by_name[n] for n in base_names],
                   [f"{A.SPRITES}/{n}.png" for n in base_names],
                   BASE_W, BASE_H, gravity="south")
     for name in base_names:
@@ -95,7 +116,8 @@ def build_terrain(entries):
         elif name.startswith(BLOCKY):
             A.make_block(sheet, box, out, TILE)
         else:
-            A.make_object(sheet, box, out, PROP)
+            # 벽돌 부스러기는 벽돌 갈래라 원본 그대로 둔다.
+            A.make_object(sheet if name.startswith("brick_") else washed, box, out, PROP)
         entries.append((name, out))
 
 
@@ -110,19 +132,26 @@ def build_tanks(entries):
     """
     sheet = A.sheet_of("tanks")
     boxes = A.find_cells(sheet)
+    washed = A.unmatte_white(sheet, f"{A.CLEAN}/tanks.png", RIM)
     for name, box in zip(A.names_of("tanks"), boxes):
         out = f"{A.SPRITES}/{name}.png"
-        A.make_tank(sheet, box, out, TANK_BODY, TANK_CANVAS)
+        A.make_tank(sheet, box, out, TANK_BODY, TANK_CANVAS, washed)
         A.run(["magick", out, "-colorspace", "Gray", "-colorspace", "sRGB",
                # 살짝 밝혀 둔다. 색을 곱하면 어두워지기 때문이다.
                "-level", "0%,92%", "-depth", "8", out])
         entries.append((name, out))
+
+    # 한 종류의 네 방향은 같은 값으로 밝혀야 방향을 꺾을 때 색이 튀지 않는다.
+    for kind in ("attack", "defense", "speed"):
+        A.lift_midtones([p for n, p in entries if n.startswith(f"enemy_{kind}_")],
+                        ENEMY_TONE)
 
 
 def build_effects(entries):
     sheet = A.sheet_of("effects")
     names = A.names_of("effects")
     by_name = dict(zip(names, A.find_cells(sheet)))
+    sheet = A.clean_haze(sheet, f"{A.CLEAN}/effects.png")
 
     # 같은 자리에서 이어 재생되는 그림은 프레임끼리 크기를 맞춰야 들썩이지 않는다.
     for prefix in ("explosion_", "shield_", "dash_trail_"):
@@ -166,7 +195,13 @@ SKIP_ICONS = {"cooldown_25", "cooldown_75",
 
 
 def build_icons(entries, src, prefix, size):
-    """아이콘 묶음. 개별 파일은 잘림이 제각각이라 한 번 더 다듬는다."""
+    """아이콘 묶음. 개별 파일은 잘림이 제각각이라 한 번 더 다듬는다.
+
+    캔버스 크기는 원본을 다듬은 크기 그대로 둔다. 안개까지 쳐서 다듬으면 크기와
+    배율이 바뀌어 화면 배치가 달라지기 때문이다. 대신 그 캔버스 안에서 그림을
+    한가운데로 옮긴다([KEEP_HEIGHT] 는 가로만). 조이스틱이나 톱니가 누르는
+    자리에서 비켜 그려지던 것이 이것으로 바로잡힌다.
+    """
     for filename in sorted(os.listdir(src)):
         if not filename.endswith(".png"):
             continue
@@ -174,7 +209,15 @@ def build_icons(entries, src, prefix, size):
             continue
         name = f"{prefix}{filename[:-4]}"
         out = f"{A.SPRITES}/{name}.png"
-        A.run(["magick", os.path.join(src, filename), "-trim", "+repage",
+        original = os.path.join(src, filename)
+        washed = f"{A.CLEAN}/{name}.png"
+        x0, y0, x1, y1 = A.clean_icon(original, washed)
+        left, top, width, height = A.trim_box(original)
+        left = (x0 + x1 - width) // 2
+        if not filename.startswith(KEEP_HEIGHT):
+            top = (y0 + y1 - height) // 2
+        A.run(["magick", washed, "-background", "none",
+               "-extent", f"{width}x{height}{left:+d}{top:+d}",
                "-filter", "Box", "-resize", f"{size}x{size}", "-depth", "8", out])
         entries.append((name, out))
 
@@ -197,12 +240,21 @@ def build_screen(entries, folder, prefix, size):
         # 조각 수가 어긋나면 이름이 통째로 밀린다. 조용히 넘어가면 안 된다.
         raise SystemExit(f"{folder}: 조각 {len(boxes)}개, 이름 {len(names)}개로 어긋난다")
 
+    def depth_of(name):
+        if name.endswith(("badge", "medal")):
+            return MEDAL_RIM
+        return GLOW_RIM if name in GLOWING else RIM
+
+    washed = {d: A.unmatte_white(sheet, f"{A.CLEAN}/{folder}_{d}.png", d)
+              for d in {depth_of(n) for n in names}}
     for name, box in zip(names, boxes):
         if name in SKIP_ICONS:
             continue
         out = f"{A.SPRITES}/{prefix}{name}.png"
         A.crop(sheet, box, out)
-        A.run(["magick", out, "-trim", "+repage",
+        left, top, width, height = A.trim_box(out)
+        A.crop(washed[depth_of(name)], box, out)
+        A.run(["magick", out, "-crop", f"{width}x{height}+{left}+{top}", "+repage",
                "-filter", "Box", "-resize", f"{size}x{size}", "-depth", "8", out])
         entries.append((f"{prefix}{name}", out))
 
