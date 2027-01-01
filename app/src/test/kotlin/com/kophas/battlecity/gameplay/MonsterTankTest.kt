@@ -27,9 +27,9 @@ class MonsterTankTest {
         }
     }
 
-    private fun aiFor(world: GameWorld, tank: Tank): TankAi =
+    private fun aiFor(world: GameWorld, tank: Tank, attacksBase: Boolean = true): TankAi =
         TankAi(NavGrid(world.map), AiFixture.settings, Rng(7L)).apply {
-            attach(tank, AiFixture.settings.profileOf(tank.type), attacksBase = true)
+            attach(tank, AiFixture.settings.profileOf(tank.type), attacksBase = attacksBase)
         }
 
     private fun wall(world: GameWorld, blockX: Int, blockY: Int, type: TileType) {
@@ -208,6 +208,117 @@ class MonsterTankTest {
         world.run(1.5f)
         assertFalse(bomber.alive)
         assertEquals(7, world.map.baseHitsRemaining)
+    }
+
+    // --- 다가와서 실제로 맞히는가 ------------------------------------------
+
+    @Test
+    fun `걸어온 자폭형이 가만히 있는 상대를 맞힌다`() {
+        // 점화 거리가 폭발 반경보다 길면 늘 한 발 앞에서 터진다.
+        for (offset in 0..7) {
+            val world = AiFixture.world()
+            val bomber = world.readyTank(4, 1, type = Tank.Type.BOMBER)
+            bomber.y += offset * 0.3f
+            val victim = world.readyTank(4, 6, faction = Tank.Faction.PLAYER)
+            val ai = aiFor(world, bomber)
+            world.run(8f) { if (bomber.alive) ai.update(world, bomber, tick) }
+            assertFalse("터지지 않았다", bomber.alive)
+            assertTrue("offset=$offset 헛터졌다", victim.hp < victim.maxHp)
+        }
+    }
+
+    @Test
+    fun `걸어온 자폭형이 본진을 한 발 깎는다`() {
+        val world = AiFixture.world()
+        world.map.configureBase(8, shielded = false)
+        val bomber = world.readyTank(1, 1, type = Tank.Type.BOMBER)
+        val ai = aiFor(world, bomber)
+        world.run(20f) { if (bomber.alive) ai.update(world, bomber, tick) }
+        assertFalse("터지지 않았다", bomber.alive)
+        assertEquals(7, world.map.baseHitsRemaining)
+    }
+
+    @Test
+    fun `걸어온 돌격형이 가만히 있는 상대를 들이받는다`() {
+        val world = AiFixture.world()
+        val ram = world.readyTank(4, 0, type = Tank.Type.RAM)
+        val victim = world.readyTank(4, 7, faction = Tank.Faction.PLAYER)
+        ram.fireCooldownRemaining = 99f
+        // 본진 임무를 받으면 상대를 지나쳐 간다. 여기서는 상대만 쫓게 한다.
+        val ai = aiFor(world, ram, attacksBase = false)
+        world.run(4.5f) { ai.update(world, ram, tick) }
+        assertTrue("코앞에서 멈췄다", victim.hp < victim.maxHp)
+    }
+
+    @Test
+    fun `거리 값끼리 어긋나지 않는다`() {
+        val world = AiFixture.world()
+        val ram = world.readyTank(1, 1, type = Tank.Type.RAM)
+        val dash = ram.moveSpeed * ram.dashSpeedMultiplier * (ram.specialDuration - ram.specialWindup)
+        val charge = AiFixture.settings.profileOf(Tank.Type.RAM).chargeRangeBlocks * Constants.BLOCK_PX
+        assertTrue("돌격이 모자란다 $dash", dash + Tank.SIZE > charge)
+
+        val bomber = world.readyTank(3, 1, type = Tank.Type.BOMBER)
+        val fuse = AiFixture.settings.profileOf(Tank.Type.BOMBER).fuseRangeBlocks * Constants.BLOCK_PX
+        assertTrue("폭발이 모자란다", bomber.specialRadiusCells * Constants.CELL_PX > fuse)
+    }
+
+    @Test
+    fun `물 건너 상대에게는 돌격하지 않는다`() {
+        val world = AiFixture.world()
+        wall(world, 4, 3, TileType.WATER)
+        val ram = world.readyTank(4, 1, type = Tank.Type.RAM)
+        world.readyTank(4, 5, faction = Tank.Faction.PLAYER)
+        val ai = aiFor(world, ram)
+        world.run(0.5f) {
+            ai.update(world, ram, tick)
+            assertFalse(ram.charging)
+        }
+    }
+
+    // --- 리뷰에서 찾은 경계 -------------------------------------------------
+
+    @Test
+    fun `마지막 자폭형이 본진과 함께 터지면 진다`() {
+        val world = AiFixture.world()
+        world.map.configureBase(1, shielded = false)
+        val events = ArrayList<String>()
+        world.listener = object : GameWorld.Listener {
+            override fun onTankDestroyed(tank: Tank, killerId: Int) { events += "tank" }
+            override fun onBaseDestroyed() { events += "base" }
+        }
+        val block = world.stage.baseBlock
+        val bomber = world.readyTank(
+            block % world.stage.blocksX, block / world.stage.blocksX - 1, type = Tank.Type.BOMBER,
+        )
+        world.activateSpecial(bomber)
+        world.run(1.5f)
+        // 승리는 탱크 통보에서 갈린다. 본진이 먼저 알려져야 진 판이 된다.
+        assertEquals(listOf("base", "tank"), events)
+    }
+
+    @Test
+    fun `쏜 사람이 사라진 뒤에 맞아도 둘레의 COM 이 휘말린다`() {
+        val world = AiFixture.world()
+        world.map.configureBase(8, shielded = false)
+        val bomber = world.readyTank(4, 3, type = Tank.Type.BOMBER)
+        val near = world.readyTank(5, 3)
+        world.destroyTank(bomber, killerId = 99)
+        assertTrue(near.hp < near.maxHp)
+        assertEquals(8, world.map.baseHitsRemaining)
+    }
+
+    @Test
+    fun `몰아 쏘다 끊기면 다음에는 다시 세 발을 쏜다`() {
+        val world = AiFixture.world()
+        val twin = world.readyTank(3, 1, type = Tank.Type.TWIN)
+        var shots = 0
+        world.run(1f) { if (shots < 2 && world.fire(twin) != null) shots++ }
+        assertEquals(2, shots)
+        world.run(1f)
+        shots = 0
+        world.run(0.6f) { if (world.fire(twin) != null) shots++ }
+        assertEquals(3, shots)
     }
 
     // --- 맞붙음 -----------------------------------------------------------

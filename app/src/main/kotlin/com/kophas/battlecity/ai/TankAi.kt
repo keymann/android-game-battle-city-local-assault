@@ -508,7 +508,24 @@ class TankAi(
     private fun canCharge(world: GameWorld, tank: Tank): Boolean {
         val threat = world.tanks.firstOrNull { it.id == targetTankId && it.alive } ?: return false
         val range = profile.chargeRangeBlocks * Constants.BLOCK_PX
-        return lineOfFire(world, tank, threat.centerX, threat.centerY, range, isBase = false) == tank.direction
+        if (lineOfFire(world, tank, threat.centerX, threat.centerY, range, isBase = false) != tank.direction) return false
+        return canRamThrough(world, tank, gapTo(tank, threat.centerX, threat.centerY))
+    }
+
+    /** 포탄은 물을 넘지만 몸은 못 넘는다. 벽돌 말고 막는 것이 있으면 달려도 닿지 않는다. */
+    private fun canRamThrough(world: GameWorld, tank: Tank, distance: Float): Boolean {
+        val side = Tank.SIZE * 0.5f - 1f
+        var travelled = Tank.SIZE * 0.5f + 1f
+        while (travelled < distance) {
+            for (across in floatArrayOf(-side, side)) {
+                val x = tank.centerX + tank.direction.dx * travelled + tank.direction.dy * across
+                val y = tank.centerY + tank.direction.dy * travelled + tank.direction.dx * across
+                val type = world.tileAt(world.map.toCellX(x), world.map.toCellY(y))
+                if (type.blocksTank && type != TileType.BRICK) return false
+            }
+            travelled += Constants.CELL_PX
+        }
+        return true
     }
 
     private fun canIgnite(world: GameWorld, tank: Tank): Boolean {
@@ -517,7 +534,8 @@ class TankAi(
         if (threat != null && gapTo(tank, threat.centerX, threat.centerY) <= range) return true
         if (!attacksBase || world.map.baseDestroyed) return false
         val (baseX, baseY) = world.baseCellCenter()
-        return gapTo(tank, baseX, baseY) <= range
+        // 폭발과 같은 잣대로, 본진 가장자리까지 잰다.
+        return gapTo(tank, baseX, baseY) <= range + Constants.BLOCK_PX * 0.5f
     }
 
     // -----------------------------------------------------------------------

@@ -60,11 +60,11 @@ data class AiProfile(
             )
 
             Tank.Type.RAM -> AiProfile(
-                "돌격형", 10f, 5f, 0.10f, 2.5f, 0f, true, 0.40f, 2.0f, chargeRangeBlocks = 6f,
+                "돌격형", 10f, 5f, 0.10f, 2.5f, 0f, true, 0.40f, 2.0f, chargeRangeBlocks = 5f,
             )
 
             Tank.Type.BOMBER -> AiProfile(
-                "자폭형", 12f, 0f, 0.40f, 1.5f, 0f, true, 0.40f, 1.5f, fuseRangeBlocks = 1.6f,
+                "자폭형", 12f, 0f, 0.40f, 1.5f, 0f, true, 0.40f, 1.5f, fuseRangeBlocks = 1.4f,
             )
         }
     }

@@ -214,7 +214,7 @@
         "breakWalls": true,
         "reactionSeconds": 0.4,
         "patrolIntervalSeconds": 2.0,
-        "chargeRangeBlocks": 6.0
+        "chargeRangeBlocks": 5.0
       },
       "BOMBER": {
         "label": "자폭형 AI",
@@ -227,7 +227,7 @@
         "breakWalls": true,
         "reactionSeconds": 0.4,
         "patrolIntervalSeconds": 1.5,
-        "fuseRangeBlocks": 1.6
+        "fuseRangeBlocks": 1.4
       }
     }
   },
