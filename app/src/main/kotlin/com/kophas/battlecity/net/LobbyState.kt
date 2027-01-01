@@ -92,6 +92,10 @@ class LobbyState(
      * 색이 이미 쓰이고 있으면 **바꾸지 않고 쓰던 것을 지킨다.** 거절하는 대신
      * 조용히 되돌리는 이유는, 두 사람이 같은 순간에 같은 색을 누르는 일이 흔하고
      * 그때마다 오류를 띄우면 로비가 시끄러워지기 때문이다.
+     *
+     * 방장은 언제나 준비된 상태다. 탱크나 색을 바꿨다고 풀어 버리면 START 가 켜져 있는데
+     * 눌러도 아무 일이 없다. 탱크나 색을 바꾸면 [ready] 가 꺼진 채 오므로 세던 것을 멈춘다.
+     * 이름만 바꾸면 계속 센다.
      */
     fun setReady(
         index: Int,
@@ -103,7 +107,7 @@ class LobbyState(
     ) {
         val slot = slots.getOrNull(index) ?: return
         if (!slot.connected) return
-        slot.ready = ready
+        slot.ready = ready || slot.host
         slot.tankType = tankType
         if (isColorFree(colorIndex, index)) slot.colorIndex = colorIndex
         if (name.isNotBlank()) slot.name = PlayerProfile.sanitize(name, index)
@@ -124,7 +128,7 @@ class LobbyState(
     fun markReady(index: Int, ready: Boolean) {
         val slot = slots.getOrNull(index) ?: return
         if (!slot.connected) return
-        slot.ready = ready
+        slot.ready = ready || slot.host
         if (!ready) countdownTicks = 0
     }
 

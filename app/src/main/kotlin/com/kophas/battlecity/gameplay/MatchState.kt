@@ -209,7 +209,15 @@ class MatchState(
     }
 
     /** Host 가 내려 준 점수 한 줄. 네트워크 타입을 여기까지 끌어오지 않으려고 따로 둔다. */
-    class RemoteScore(val slot: Int, val kills: Int, val lives: Int, val eliminated: Boolean)
+    class RemoteScore(
+        val slot: Int,
+        val kills: Int,
+        val lives: Int,
+        val eliminated: Boolean,
+        /** 지금 몰고 있는 탱크. 부서져 기다리는 중이면 -1. */
+        val tankId: Int = -1,
+        val hp: Int = 0,
+    )
 
     /**
      * Host 가 보낸 결과를 그대로 받아 적는다. (계획서 §35)
@@ -217,7 +225,15 @@ class MatchState(
      * Client 는 승패를 스스로 판정하지 않는다. "Host 가 게임의 최종 결과를 결정한다"
      * 는 규칙을 코드로 지키려면, 여기서 계산하지 않고 받은 값을 쓰는 수밖에 없다.
      */
-    fun applyRemote(phaseOrdinal: Int, enemiesRemaining: Int, scores: List<RemoteScore>) {
+    fun applyRemote(
+        phaseOrdinal: Int,
+        enemiesRemaining: Int,
+        scores: List<RemoteScore>,
+        endReasonOrdinal: Int = 0,
+        winners: List<Int> = emptyList(),
+    ) {
+        endReason = EndReason.entries.getOrElse(endReasonOrdinal) { EndReason.NONE }
+        this.winners = winners
         phase = Phase.entries.getOrElse(phaseOrdinal) { Phase.PLAYING }
         enemiesDestroyed = (totalEnemies - enemiesRemaining).coerceIn(0, totalEnemies)
         for (score in scores) {
@@ -225,6 +241,8 @@ class MatchState(
             slot.kills = score.kills
             slot.lives = score.lives
             slot.eliminated = score.eliminated
+            slot.tankId = score.tankId
+            slot.lastHp = score.hp
         }
     }
 

@@ -51,6 +51,9 @@ class Tank(val id: Int) {
     var fireCooldown: Float = 0.45f
     var fireCooldownRemaining: Float = 0f
 
+    /** 지금까지 쏜 횟수. 참가자 화면이 이 값의 변화로 발사를 알아챈다. */
+    var shotCount: Int = 0
+
     var alive: Boolean = false
 
     /** 얼음 위에서 미끄러지는 잔여 속도. */

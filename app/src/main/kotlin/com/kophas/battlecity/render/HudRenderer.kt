@@ -38,30 +38,53 @@ class HudRenderer(private val catalog: SpriteCatalog) {
     /** 네트워크 표시를 그릴지. 혼자 하는 판에서는 뜻이 없다. */
     var showNetwork: Boolean = false
 
-    fun render(batch: SpriteBatch, viewport: Viewport, match: MatchState, world: GameWorld) {
-        val unit = viewport.worldToScreenLength(Constants.BLOCK_PX) * UNIT_RATIO
-        if (unit <= 0f) return
+    /** 지금 그리는 줄의 진하기. (→ [fadeOver]) */
+    private var fade = 1f
 
-        val usesSideMargin = viewport.offsetX >= unit * MIN_PANEL_UNITS
+    /**
+     * 이 줄 밑에 살아 있는 탱크가 있으면 흐리게 한다.
+     *
+     * 16:9 에서는 상태창이 맵 왼쪽 위를 덮는다. 그 자리로 들어간 탱크가 안 보이면
+     * 안 보이는 곳에서 맞는다.
+     */
+    private fun fadeOver(world: GameWorld, viewport: Viewport, x: Float, y: Float, width: Float, unit: Float): Float {
+        val left = viewport.screenToWorldX(x - unit * 0.3f)
+        val right = viewport.screenToWorldX(x - unit * 0.3f + width)
+        val top = viewport.screenToWorldY(y - unit * 0.25f)
+        val bottom = viewport.screenToWorldY(y + unit * 1.15f)
+        val covered = world.tanks.any {
+            it.alive && it.x < right && it.x + Tank.SIZE > left && it.y < bottom && it.y + Tank.SIZE > top
+        }
+        return if (covered) COVERING_ALPHA else 1f
+    }
+
+    fun render(batch: SpriteBatch, viewport: Viewport, match: MatchState, world: GameWorld) {
+        val full = viewport.worldToScreenLength(Constants.BLOCK_PX) * UNIT_RATIO
+        if (full <= 0f) return
+
+        val usesSideMargin = viewport.offsetX >= full * MIN_PANEL_UNITS
+        val unit = if (usesSideMargin) full else full * OVERLAP_SCALE
         val originX = if (usesSideMargin) unit * 0.5f else viewport.offsetX + unit * 0.5f
         var y = viewport.offsetY + unit * 0.5f
 
         for (slot in match.players) {
-            val tank = world.tanks.firstOrNull { it.id == slot.tankId && it.alive }
+            fade = fadeOver(world, viewport, originX, y, unit * ROW_WIDTH_UNITS, unit)
             drawPanel(batch, originX - unit * 0.3f, y - unit * 0.25f, unit * ROW_WIDTH_UNITS, unit * 1.4f)
-            drawPlayerRow(batch, slot, originX, y, unit, match, tank)
+            drawPlayerRow(batch, slot, originX, y, unit, match)
             y += unit * ROW_SPACING
         }
 
         // 남은 적은 총량과 함께 보여 준다. 몇 기 남았는지만으로는 판의 길이를
         // 가늠할 수 없다. (계획서 §20 ENEMY 32/80)
         y += unit * 0.6f
+        fade = fadeOver(world, viewport, originX, y, unit * ENEMY_WIDTH_UNITS, unit)
         drawPanel(batch, originX - unit * 0.3f, y - unit * 0.2f, unit * ENEMY_WIDTH_UNITS, unit * 1.2f)
         val label = "ENEMY ${match.enemiesRemaining}-${match.totalEnemies}"
-        drawText(batch, label, originX, y, unit * 0.8f, 1f)
+        batch.drawGlyphs(catalog, label, originX, y, unit * 0.8f, alpha = fade)
 
         if (showNetwork) {
             y += unit * 1.4f
+            fade = fadeOver(world, viewport, originX, y, unit * NETWORK_WIDTH_UNITS, unit)
             drawNetwork(batch, originX, y, unit)
         }
     }
@@ -96,13 +119,14 @@ class HudRenderer(private val catalog: SpriteCatalog) {
             red = red(color),
             green = green(color),
             blue = blue(color),
+            alpha = fade,
         )
         val text = when {
             !online -> "LOST"
             ms < 0 -> "--MS"
             else -> "${ms.coerceAtMost(MAX_SHOWN_MS)}MS"
         }
-        drawText(batch, text, x + unit * 1.1f, y, unit * 0.7f, 1f, color)
+        batch.drawGlyphs(catalog, text, x + unit * 1.1f, y, unit * 0.7f, color, fade)
     }
 
     private fun drawPlayerRow(
@@ -112,9 +136,8 @@ class HudRenderer(private val catalog: SpriteCatalog) {
         y: Float,
         unit: Float,
         match: MatchState,
-        @Suppress("UNUSED_PARAMETER") tank: Tank?,
     ) {
-        val dim = if (slot.eliminated) ELIMINATED_ALPHA else 1f
+        val dim = (if (slot.eliminated) ELIMINATED_ALPHA else 1f) * fade
         var cursor = x
 
         // 로비에서 고른 탱크와 색으로 초상을 그리고, 그 옆에 고른 이름을 쓴다.
@@ -133,7 +156,7 @@ class HudRenderer(private val catalog: SpriteCatalog) {
             alpha = dim,
         )
         cursor += unit * 1.1f
-        drawText(batch, slot.name, cursor, y, unit, dim, color)
+        batch.drawGlyphs(catalog, slot.name, cursor, y, unit, color, dim)
         cursor += unit * GLYPH_ADVANCE * NAME_COLUMNS + unit * 0.3f
 
         if (slot.eliminated) {
@@ -159,14 +182,14 @@ class HudRenderer(private val catalog: SpriteCatalog) {
                     width = unit,
                     height = unit,
                     layer = Constants.Layer.HUD,
-                    alpha = if (filled) 1f else LOST_LIFE_ALPHA,
+                    alpha = (if (filled) 1f else LOST_LIFE_ALPHA) * fade,
                 )
                 cursor += unit * 0.85f
             }
             cursor += unit * 0.35f
         }
 
-        drawText(batch, slot.kills.toString(), cursor, y, unit, dim)
+        batch.drawGlyphs(catalog, slot.kills.toString(), cursor, y, unit, alpha = dim)
 
         // 리스폰 대기 중이면 표시를 붙인다.
         if (!slot.alive && !slot.eliminated) {
@@ -177,7 +200,7 @@ class HudRenderer(private val catalog: SpriteCatalog) {
                 width = unit,
                 height = unit,
                 layer = Constants.Layer.OVERLAY,
-                alpha = 0.85f,
+                alpha = 0.85f * fade,
             )
         }
     }
@@ -196,52 +219,16 @@ class HudRenderer(private val catalog: SpriteCatalog) {
 
         batch.draw(
             region = panel.sub(0, 0, 3, 1), x = x, y = y,
-            width = cap, height = height, layer = Constants.Layer.HUD, alpha = PANEL_ALPHA,
+            width = cap, height = height, layer = Constants.Layer.HUD, alpha = PANEL_ALPHA * fade,
         )
         batch.draw(
             region = panel.sub(1, 0, 3, 1), x = x + cap, y = y,
-            width = middle, height = height, layer = Constants.Layer.HUD, alpha = PANEL_ALPHA,
+            width = middle, height = height, layer = Constants.Layer.HUD, alpha = PANEL_ALPHA * fade,
         )
         batch.draw(
             region = panel.sub(2, 0, 3, 1), x = x + cap + middle, y = y,
-            width = cap, height = height, layer = Constants.Layer.HUD, alpha = PANEL_ALPHA,
+            width = cap, height = height, layer = Constants.Layer.HUD, alpha = PANEL_ALPHA * fade,
         )
-    }
-
-    /** 비트맵 폰트로 한 줄 찍는다. 지원하지 않는 문자(공백, 빗금)는 자리만 비운다. */
-    private fun red(color: Int): Float = ((color ushr 16) and 0xFF) / 255f
-
-    private fun green(color: Int): Float = ((color ushr 8) and 0xFF) / 255f
-
-    private fun blue(color: Int): Float = (color and 0xFF) / 255f
-
-    private fun drawText(
-        batch: SpriteBatch,
-        text: String,
-        x: Float,
-        y: Float,
-        size: Float,
-        alpha: Float,
-        color: Int = 0xFFFFFF,
-    ) {
-        var cursor = x
-        for (char in text) {
-            catalog.glyph(char)?.let { glyph ->
-                batch.draw(
-                    region = glyph,
-                    x = cursor,
-                    y = y,
-                    width = size,
-                    height = size,
-                    layer = Constants.Layer.HUD,
-                    red = ((color ushr 16) and 0xFF) / 255f,
-                    green = ((color ushr 8) and 0xFF) / 255f,
-                    blue = (color and 0xFF) / 255f,
-                    alpha = alpha,
-                )
-            }
-            cursor += size * GLYPH_ADVANCE
-        }
     }
 
     private companion object {
@@ -272,7 +259,13 @@ class HudRenderer(private val catalog: SpriteCatalog) {
         const val NAME_COLUMNS = 3f
 
         /** 글리프 간격. 폰트 도트가 16px 칸 안에서 여백을 가지고 있어 1보다 작다. */
-        const val GLYPH_ADVANCE = 0.7f
+        const val GLYPH_ADVANCE = TextLayout.ADVANCE
+
+        /** 맵 위에 겹칠 때의 크기. 여백이 있을 때보다 작게 그려 맵을 덜 가린다. */
+        const val OVERLAP_SCALE = 0.74f
+
+        /** 줄 밑에 탱크가 있을 때의 진하기. 점수보다 밑에서 벌어지는 일이 급하다. */
+        const val COVERING_ALPHA = 0.3f
 
         const val ELIMINATED_ALPHA = 0.4f
         const val LOST_LIFE_ALPHA = 0.65f

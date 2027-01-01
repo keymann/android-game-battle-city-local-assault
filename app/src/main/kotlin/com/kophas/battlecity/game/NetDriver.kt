@@ -35,11 +35,19 @@ class NetDriver(
     private var scene: BattleScene? = null
     private var tick = 0L
 
-    /** 이 기기가 조종할 자리. Host 는 0번, Client 는 배정받는다. */
+    /**
+     * **로비** 자리. Host 는 0번, Client 는 배정받는다. 방에 있는 동안 바뀌지 않는다.
+     *
+     * 판의 자리([localSlot])와 나눠 둔다. 중간 자리가 비면 판에서는 번호가 당겨지는데,
+     * 한 변수에 담으면 로비로 돌아왔을 때 남의 카드를 제 것으로 안다.
+     */
+    private var seat: Int = 0
+
+    /** **판**에서 이 기기가 조종하는 자리. 판이 열릴 때마다 다시 정해진다. */
     var localSlot: Int = 0
         private set
 
-    /** 사람이 잡은 자리. 여기에는 AI 를 붙이지 않는다. 조종간이 둘이 되기 때문이다. */
+    /** 판에서 사람이 잡은 자리. 여기에는 AI 를 붙이지 않는다. 조종간이 둘이 되기 때문이다. */
     val humanSlots = HashSet<Int>()
 
     /**
@@ -70,7 +78,7 @@ class NetDriver(
         val update = host?.lobby?.snapshot() ?: lastLobby
         view.slots = update?.slots.orEmpty()
         view.countdownTicks = update?.countdownTicks ?: 0
-        view.localSlot = localSlot
+        view.localSlot = seat
         view.host = role == NetRole.HOST
         view.connected = client?.state != ClientSession.State.DISCONNECTED
         view.searching = client?.state == ClientSession.State.SEARCHING
@@ -103,7 +111,7 @@ class NetDriver(
     fun cycleColor() {
         val slot = lobbySlot()
         val taken = (host?.lobby?.snapshot() ?: lastLobby)?.slots.orEmpty()
-            .filter { it.connected && it.index != localSlot }
+            .filter { it.connected && it.index != seat }
             .map { it.colorIndex }
             .toSet()
 
@@ -128,7 +136,7 @@ class NetDriver(
     }
 
     private fun lobbySlot(): Messages.LobbySlot? =
-        (host?.lobby?.snapshot() ?: lastLobby)?.slots?.getOrNull(localSlot)
+        (host?.lobby?.snapshot() ?: lastLobby)?.slots?.getOrNull(seat)
 
     private fun publish(ready: Boolean, tankType: Int, colorIndex: Int, name: String) {
         myReady = ready
@@ -137,7 +145,7 @@ class NetDriver(
         if (name.isNotBlank()) myName = name
         when (role) {
             NetRole.HOST ->
-                host?.lobby?.setReady(localSlot, ready, tankType, colorIndex, name, clock())
+                host?.lobby?.setReady(seat, ready, tankType, colorIndex, name, clock())
 
             NetRole.CLIENT -> client?.setReady(ready, tankType, colorIndex, name)
 
@@ -180,7 +188,7 @@ class NetDriver(
                 seed = seed,
                 stageIndex = stageIndex,
                 playerCount = players,
-                gridHash = currentScene?.prepareStage(seed, stageIndex, players) ?: 0L,
+                gridHash = currentScene?.prepareStage(seed, stageIndex, players, roomSettings) ?: 0L,
                 startTick = 0,
                 mapSize = roomSettings.mapSize.ordinal,
                 friendlyFire = roomSettings.friendlyFire,
@@ -218,7 +226,8 @@ class NetDriver(
      * 참가자에게는 이 정보가 오지 않는다. PLAY AGAIN 을 누르는 사람은 방장뿐이라,
      * 누가 남았는지 알아야 할 사람도 방장뿐이다.
      */
-    fun isPresentInResult(slot: Int): Boolean = host?.isInResult(slot) ?: false
+    fun isPresentInResult(slot: Int): Boolean =
+        host?.isInResult(gameSlotOf.indexOf(slot)) ?: false
 
     /** 결과 화면에 들어왔다 / 떠났다고 알린다. */
     fun setResultPresence(present: Boolean) {
@@ -238,10 +247,12 @@ class NetDriver(
     /** 방장이 PLAY AGAIN 을 눌렀다. 결과 화면에 남은 사람들과 다음 판을 연다. */
     fun playAgain(currentScene: BattleScene?): Boolean {
         val session = host ?: return false
-        stageIndex++
+        if (session.resultPeerCount == 0) return false
         started = false
-        prepareStart(session, currentScene)
-        return session.playAgain(clock())
+        return session.playAgain(clock()) {
+            stageIndex++
+            prepareStart(session, currentScene)
+        }
     }
 
     /** 판이 시작될 때 부른다. 화면이 전투로 넘어가는 신호다. */
@@ -310,12 +321,10 @@ class NetDriver(
         val session = HostSession(transport, playerName, 0, clock)
         session.listener = object : HostSession.Listener {
             override fun onPlayerJoined(slot: Int, name: String) {
-                humanSlots += slot
                 Log.i(TAG, "$name 님이 ${slot + 1}번 자리에 들어왔다")
             }
 
             override fun onPlayerLeft(slot: Int) {
-                humanSlots -= slot
                 Log.i(TAG, "${slot + 1}번 자리가 끊겼다. 남은 사람은 계속한다")
                 // 판이 돌고 있으면 그 자리를 탈락으로 굳히고 탱크를 걷어낸다.
                 if (started) gameSlotOf.getOrNull(slot)?.takeIf { it >= 0 }?.let { scene?.dropSlot(it) }
@@ -333,7 +342,7 @@ class NetDriver(
             }
         }
         host = session
-        localSlot = 0
+        seat = 0
     }
 
     private fun joinRoom(transport: Transport) {
@@ -345,8 +354,7 @@ class NetDriver(
             }
 
             override fun onJoined(slot: Int) {
-                localSlot = slot
-                humanSlots += slot
+                seat = slot
                 Log.i(TAG, "${slot + 1}번 자리를 받았다")
                 onJoined?.invoke()
             }
@@ -354,13 +362,8 @@ class NetDriver(
             override fun onLobby(update: Messages.LobbyUpdate) {
                 lastLobby = update
                 // 방 규칙은 방장 것이다. 받은 그대로 덮어쓴다.
-                roomSettings = roomSettings.copy(
-                    mapSize = RoomSettings.MapSize.entries.getOrElse(update.mapSize) {
-                        RoomSettings.MapSize.STANDARD
-                    },
-                    friendlyFire = update.friendlyFire,
-                    maxActiveEnemies = update.maxActiveEnemies,
-                    baseProtection = update.baseProtection,
+                roomSettings = roomSettings.withHostRules(
+                    update.mapSize, update.friendlyFire, update.maxActiveEnemies, update.baseProtection,
                 )
             }
 
@@ -370,9 +373,12 @@ class NetDriver(
             }
 
             override fun onMatchStart(start: Messages.Start) {
+                applyHostRules(start)
                 // 판을 열기 전에 맵부터 맞춰 본다. 같은 seed 로 다른 맵이 나왔다면
                 // 그대로 두면 서로 다른 벽에 부딪히며 판이 어긋난다. (계획서 §35)
-                val expected = scene?.prepareStage(start.seed, start.stageIndex, start.playerCount)
+                val expected = scene?.prepareStage(
+                    start.seed, start.stageIndex, start.playerCount, roomSettings,
+                )
                 if (expected != null && expected != start.gridHash) {
                     Log.e(TAG, "맵이 어긋났다 host=${start.gridHash} client=$expected")
                     onStartRejected?.invoke()
@@ -397,13 +403,6 @@ class NetDriver(
     }
 
     /**
-     * 로비에서 고른 것을 씬에 넘기고 판을 연다.
-     *
-     * 접속한 자리만 추려서 앞에서부터 채운다. 2번 자리가 비고 3번만 들어와 있으면
-     * 그 사람이 게임에서는 2번이 된다. 빈 자리를 그대로 두면 아무도 조종하지 않는
-     * 탱크가 맵에 서 있게 된다.
-     */
-    /**
      * 로비 자리 번호 -> 게임 자리 번호. 없으면 -1.
      *
      * 접속한 자리만 앞에서부터 채우므로 두 번호가 어긋난다. 2번이 비고 3번만 들어와
@@ -412,23 +411,33 @@ class NetDriver(
      */
     private val gameSlotOf = IntArray(Protocol.MAX_PLAYERS) { -1 }
 
+    /**
+     * 방 규칙은 START 한 통에 실려 온다. 참가자가 맵을 만들기 **전에** 입힌다.
+     *
+     * 방장은 부르지 않는다. 제 규칙을 다시 넣으면 다음 판 준비가 돌아 맵을 새로 뽑는다.
+     */
+    private fun applyHostRules(start: Messages.Start) {
+        roomSettings = roomSettings.withHostRules(
+            start.mapSize, start.friendlyFire, start.maxActiveEnemies, start.baseProtection,
+        )
+    }
+
+    /**
+     * 로비에서 고른 것을 씬에 넘기고 판을 연다.
+     *
+     * START 에 적힌 자리만 추려서 앞에서부터 채운다. 2번 자리가 비고 3번만 들어와 있으면
+     * 그 사람이 게임에서는 2번이 된다. 빈 자리를 그대로 두면 아무도 조종하지 않는
+     * 탱크가 맵에 서 있게 된다.
+     */
     private fun beginWithProfiles(start: Messages.Start) {
         val currentScene = scene ?: return
-        // 방 규칙은 START 한 통에 실려 온다. 참가자도 이것으로 같은 맵을 만든다.
         stageIndex = start.stageIndex
-        roomSettings = roomSettings.copy(
-            mapSize = RoomSettings.MapSize.entries.getOrElse(start.mapSize) {
-                RoomSettings.MapSize.STANDARD
-            },
-            friendlyFire = start.friendlyFire,
-            maxActiveEnemies = start.maxActiveEnemies,
-            baseProtection = start.baseProtection,
-        )
         currentScene.room = roomSettings
-        val update = host?.lobby?.snapshot() ?: lastLobby
-        val connected = update?.slots.orEmpty().filter { it.connected }
+        val slots = (host?.lobby?.snapshot() ?: lastLobby)?.slots.orEmpty()
+        val seats = (0 until Protocol.MAX_PLAYERS).filter { start.seats and (1 shl it) != 0 }
 
-        currentScene.profiles = connected.map { slot ->
+        currentScene.profiles = seats.map { index ->
+            val slot = slots.getOrNull(index) ?: return@map PlayerProfile.default(index)
             PlayerProfile(
                 name = PlayerProfile.sanitize(slot.name, slot.index),
                 type = Tank.Type.entries.getOrElse(slot.tankType) { Tank.Type.ATTACK },
@@ -436,15 +445,13 @@ class NetDriver(
             )
         }
         gameSlotOf.fill(-1)
-        connected.forEachIndexed { ordinal, slot -> gameSlotOf[slot.index] = ordinal }
+        seats.forEachIndexed { ordinal, index -> gameSlotOf[index] = ordinal }
 
-        // 자리 번호가 밀렸을 수 있다. 이 기기가 몇 번째가 됐는지 다시 잡는다.
-        val ordinal = connected.indexOfFirst { it.index == localSlot }
-        if (ordinal >= 0) {
-            humanSlots.remove(localSlot)
-            localSlot = ordinal
-            humanSlots += ordinal
-        }
+        // 자리 번호가 밀렸을 수 있다. 사람이 잡은 자리도 **판의 번호**로 다시 적는다.
+        // 로비 번호를 그대로 두면 밀린 사람의 탱크에 AI 가 함께 붙어 조종간을 다툰다.
+        gameSlotOf[seat].takeIf { it >= 0 }?.let { localSlot = it }
+        humanSlots.clear()
+        humanSlots += seats.indices
         currentScene.beginStage(start.seed, start.stageIndex, start.playerCount)
         onMatchStarted?.invoke()
     }
@@ -455,7 +462,8 @@ class NetDriver(
 
         session.update()
 
-        if (currentScene != null && tick % Protocol.TICKS_PER_SNAPSHOT == 0L) {
+        // 로비에서는 보낼 판이 없다. 지난 판 장면을 계속 내보내지 않는다.
+        if (currentScene != null && started && tick % Protocol.TICKS_PER_SNAPSHOT == 0L) {
             session.sendSnapshot(currentScene.captureSnapshot(tick))
         }
     }

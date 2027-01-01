@@ -25,6 +25,9 @@ class WorldRenderer(
     /** 저사양 기기에서 켠다. 없어도 게임이 되는 연출만 끈다. (계획서 §24) */
     var reducedEffects: Boolean = false
 
+    /** 이 기기가 조종하는 자리. 그 탱크에만 YOU 를 붙인다. 없으면 -1. */
+    var localSlot: Int = -1
+
     /** 본진이 파괴된 시각. 파괴 애니메이션은 게임 상태가 아니라 연출이라 여기서 센다. */
     private var baseDestroyedAt: Float = -1f
 
@@ -358,6 +361,7 @@ class WorldRenderer(
 
             if (tank.faction == Tank.Faction.PLAYER) {
                 drawSlotMarker(batch, tank, centerX, centerY, bodySize, alpha)
+                if (tank.ownerSlot == localSlot) drawYou(batch, centerX, centerY, bodySize, alpha)
             }
         }
     }
@@ -390,6 +394,20 @@ class WorldRenderer(
             green = green(color),
             blue = blue(color),
             alpha = alpha,
+        )
+    }
+
+    /** 내 탱크. 넷이 뒤엉키면 색만으로는 내 것을 한눈에 찾지 못한다. */
+    private fun drawYou(batch: SpriteBatch, centerX: Float, centerY: Float, bodySize: Float, alpha: Float) {
+        val size = bodySize * YOU_SIZE_RATIO
+        batch.drawGlyphs(
+            catalog,
+            YOU,
+            TextLayout.leftForCenter(YOU, centerX, size),
+            centerY + bodySize * catalog.slotMarker.offsetRatio - size,
+            size,
+            alpha = alpha,
+            layer = Constants.Layer.OVERLAY,
         )
     }
 
@@ -467,27 +485,33 @@ class WorldRenderer(
                 val art = catalog.effectOf(explosion.kind)
                 art.frames[explosion.frameIndex.coerceIn(0, art.frames.lastIndex)]
             }
-            val size = viewport.worldToScreenLength(explosion.size)
+            // 한 장짜리 이펙트는 그대로 두면 나타났다 툭 사라진다. 커지며 옅어지게 한다.
+            val still = explosion.frameCount == 1
+            val progress = (explosion.elapsed * explosion.fps / explosion.frameCount).coerceIn(0f, 1f)
+            val scale = if (still) STILL_FROM + (1f - STILL_FROM) * progress else 1f
+            val size = viewport.worldToScreenLength(explosion.size * scale)
+            val inset = viewport.worldToScreenLength(explosion.size * (1f - scale) * 0.5f)
 
             batch.draw(
                 region = region,
-                x = viewport.worldToScreenX(explosion.x),
-                y = viewport.worldToScreenY(explosion.y),
+                x = viewport.worldToScreenX(explosion.x) + inset,
+                y = viewport.worldToScreenY(explosion.y) + inset,
                 width = size,
                 height = size,
                 layer = Constants.Layer.EFFECT,
+                alpha = if (still) 1f - progress * progress else 1f,
             )
         }
     }
 
-    private fun red(color: Int): Float = ((color ushr 16) and 0xFF) / 255f
-
-    private fun green(color: Int): Float = ((color ushr 8) and 0xFF) / 255f
-
-    private fun blue(color: Int): Float = (color and 0xFF) / 255f
-
     private companion object {
         const val CONCEALED_ALPHA = 0.35f
+
+        const val YOU = "YOU"
+        const val YOU_SIZE_RATIO = 0.36f
+
+        /** 한 장짜리 이펙트가 나타날 때의 크기. */
+        const val STILL_FROM = 0.75f
 
         /** 본진에서 이 거리 안에 적이 있으면 깜빡인다. */
         const val BASE_ALERT_PX = 64f * 4f

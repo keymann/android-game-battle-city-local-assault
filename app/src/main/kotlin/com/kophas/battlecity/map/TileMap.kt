@@ -84,6 +84,26 @@ class TileMap(val stage: StageData) {
         return changedAt.keys.take(limit)
     }
 
+    /** 판이 열린 뒤 한 번이라도 바뀐 셀. 시간이 지나도 지우지 않는다. */
+    private val everChanged = LinkedHashSet<Int>()
+    private var sweepOrder: List<Int> = emptyList()
+    private var sweepCursor = 0
+
+    /**
+     * 지금까지 바뀐 셀을 [limit] 개씩 돌아가며 내준다.
+     *
+     * [collectChanges] 의 창을 넘겨 끊겼던 사람도 한 바퀴가 도는 동안 맵이 맞는다.
+     * 바퀴를 도는 중에 새로 바뀐 셀은 다음 바퀴에 낀다. 방금 것은 창이 이미 보낸다.
+     */
+    fun sweepChanges(limit: Int): List<Int> {
+        if (sweepCursor >= sweepOrder.size) {
+            sweepOrder = everChanged.toList()
+            sweepCursor = 0
+        }
+        val end = minOf(sweepCursor + limit.coerceAtLeast(0), sweepOrder.size)
+        return sweepOrder.subList(sweepCursor, end).also { sweepCursor = end }
+    }
+
     /** 지금 이 셀의 종류. 스냅샷에 실을 값이다. */
     fun typeAtIndex(index: Int): TileType =
         if (index !in cells.indices) TileType.STEEL else TileType.fromId(cells[index])
@@ -111,6 +131,9 @@ class TileMap(val stage: StageData) {
         baseHitsRemaining = baseMaxHits
         changedAt.clear()
         changeSerial = 0
+        everChanged.clear()
+        sweepOrder = emptyList()
+        sweepCursor = 0
     }
 
     fun inBounds(cellX: Int, cellY: Int): Boolean =
@@ -138,6 +161,7 @@ class TileMap(val stage: StageData) {
         // 바뀐 자리를 적어 둔다. 다시 바뀌면 뒤로 보내 최근 것부터 살아남게 한다.
         changedAt.remove(i)
         changedAt[i] = changeSerial
+        everChanged += i
         // 혼자 하는 판에서는 아무도 걷어 가지 않는다. 한 판 내내 쌓이지 않게 막는다.
         while (changedAt.size > MAX_TRACKED_CHANGES) {
             changedAt.remove(changedAt.keys.first())

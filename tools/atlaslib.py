@@ -99,6 +99,216 @@ def sheet_of(kind):
 
 
 # ---------------------------------------------------------------------------
+# 원본 씻기
+#
+# 원본은 그대로 두고 build/ 에 씻은 사본을 만들어 그림만 거기서 가져온다.
+# 자리와 크기는 원본에서 잰다. 씻었다고 스프라이트 크기가 바뀌면 안 된다.
+# ---------------------------------------------------------------------------
+
+CLEAN = os.path.join(WORK, "clean")
+
+#: 이 알파 아래는 눈에 안 보이는 배경 제거 찌꺼기다. 남기면 다듬기(trim)를 속인다.
+HAZE = 4
+
+
+def save_rgba(raw, w, h, out):
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    subprocess.run(["magick", "-size", f"{w}x{h}", "-depth", "8", "rgba:-",
+                    "-strip", out], input=bytes(raw), check=True)
+    return out
+
+
+def _neighbours(i, w, h):
+    """상하좌우와 대각선."""
+    x, y = i % w, i // w
+    for ny in range(max(0, y - 1), min(h, y + 2)):
+        for nx in range(max(0, x - 1), min(w, x + 2)):
+            if nx != x or ny != y:
+                yield ny * w + nx
+
+
+def _edges(i, w, h):
+    """상하좌우만. 계단 모양의 1px 윤곽선은 대각선으로 새어 나간다."""
+    x, y = i % w, i // w
+    if x > 0:
+        yield i - 1
+    if x < w - 1:
+        yield i + 1
+    if y > 0:
+        yield i - w
+    if y < h - 1:
+        yield i + w
+
+
+def _drop_haze(raw):
+    for i in range(3, len(raw), 4):
+        if raw[i] <= HAZE:
+            raw[i - 3:i + 1] = b"\0\0\0\0"
+
+
+def clean_haze(path, out):
+    """옅은 안개만 걷는다. 폭발·방어막의 번짐은 반투명이 곧 그림이라 건드리지 않는다."""
+    data, w, h = rgba_map(path)
+    raw = bytearray(data)
+    _drop_haze(raw)
+    return save_rgba(raw, w, h, out)
+
+
+def unmatte_white(path, out, depth, dark=32):
+    """흰 배경에서 떼어 낸 판의 밝은 테두리를 없앤다.
+
+    이 팩의 그림은 검은 윤곽선이 가장 바깥인데, 배경을 뺄 때 흰색이 섞인 줄이
+    그 밖에 남았다. 어두운 화면에서는 들쭉날쭉한 흰 선으로 보인다.
+
+    바깥에서 [depth] px 까지, 검은 윤곽선을 만나기 전의 픽셀만 "흰 바탕에 얹힌 색"
+    으로 보고 흰색을 도로 뺀다. 회색 줄은 옅은 검정이 되고, 결과 화면 띠의 크림색
+    테두리는 옅은 주황 번짐이 된다. 채도가 꽉 찬 색은 계산상 그대로다.
+    """
+    data, w, h = rgba_map(path)
+    raw = bytearray(data)
+    size = w * h
+    clear = [raw[i * 4 + 3] == 0 for i in range(size)]
+    seen = bytearray(size)
+    front = [i for i in range(size) if clear[i]]
+    rim = []
+    for _ in range(depth):
+        nxt = []
+        for i in front:
+            for j in _edges(i, w, h):
+                if clear[j] or seen[j]:
+                    continue
+                seen[j] = 1
+                r, g, b = raw[j * 4:j * 4 + 3]
+                if (r * 299 + g * 587 + b * 114) / 1000 >= dark:
+                    nxt.append(j)
+        rim += nxt
+        front = nxt
+
+    for i in rim:
+        at = i * 4
+        white = min(raw[at:at + 3])
+        keep = 255 - white
+        for c in range(3):
+            raw[at + c] = round((raw[at + c] - white) * 255 / keep) if keep else 0
+        raw[at + 3] = round(raw[at + 3] * keep / 255)
+    _drop_haze(raw)
+    return save_rgba(raw, w, h, out)
+
+
+def trim_box(path):
+    """`-trim` 이 남길 자리 (x, y, 너비, 높이)."""
+    out = subprocess.run(["magick", path, "-format", "%@", "info:"],
+                         capture_output=True, text=True, check=True).stdout
+    size, x, y = out.split("+")
+    w, h = size.split("x")
+    return int(x), int(y), int(w), int(h)
+
+
+def clean_icon(path, out, solid=24, reach=3):
+    """낱장 아이콘의 안개와 옆 칸에서 넘어온 조각을 지운다.
+
+    낱장 파일은 격자 칸으로 잘려 있어 옆 그림의 끝자락이 칸 가장자리에 걸려 있다.
+    **작고**(가장 큰 덩어리의 1% 미만) **가장자리에 닿은** 덩어리만 지운다.
+    크기만 보면 폭발 아이콘의 파편까지 사라진다.
+
+    @return 남은 그림의 테두리 (x0, y0, x1, y1)
+    """
+    data, w, h = rgba_map(path)
+    raw = bytearray(data)
+    left, top, tw, th = trim_box(path)
+
+    seen = bytearray(w * h)
+    blobs = []
+    for start in range(w * h):
+        if seen[start] or raw[start * 4 + 3] <= solid:
+            continue
+        seen[start] = 1
+        blob = [start]
+        for i in blob:  # 돌면서 늘어난다 (너비 우선)
+            for j in _neighbours(i, w, h):
+                if not seen[j] and raw[j * 4 + 3] > solid:
+                    seen[j] = 1
+                    blob.append(j)
+        blobs.append(blob)
+
+    largest = max(len(b) for b in blobs)
+
+    def leaked(blob):
+        if len(blob) <= 4:
+            return True
+        if len(blob) >= largest * 0.01:
+            return False
+        return any(i % w <= left + 1 or i % w >= left + tw - 2
+                   or i // w <= top + 1 or i // w >= top + th - 2 for i in blob)
+
+    body = [i for b in blobs if not leaked(b) for i in b]
+
+    # 남기는 덩어리에서 [reach] px 안쪽의 부드러운 가장자리까지만 살린다.
+    near = bytearray(w * h)
+    for i in body:
+        near[i] = 1
+    front = body
+    for _ in range(reach):
+        nxt = []
+        for i in front:
+            for j in _neighbours(i, w, h):
+                if not near[j]:
+                    near[j] = 1
+                    nxt.append(j)
+        front = nxt
+    for i in range(w * h):
+        if not near[i]:
+            raw[i * 4:i * 4 + 4] = b"\0\0\0\0"
+    _drop_haze(raw)
+    save_rgba(raw, w, h, out)
+
+    xs = [i % w for i in body]
+    ys = [i // w for i in body]
+    return min(xs), min(ys), max(xs) + 1, max(ys) + 1
+
+
+def lift_midtones(paths, target):
+    """무채색 그림 여러 장의 중간톤을 올려 평균 밝기를 [target] 에 맞춘다.
+
+    평균은 불투명한 픽셀(알파 200 초과)로 잰다. 검은 윤곽선은 지켜야 생김새가
+    남으므로 아주 어두운 값은 그대로 두고, 그 위로만 감마를 서서히 건다.
+    """
+    images = [(path, bytearray(data), w, h)
+              for path in paths for data, w, h in [rgba_map(path)]]
+    counts = [0] * 256
+    for _path, raw, _w, _h in images:
+        for i in range(0, len(raw), 4):
+            if raw[i + 3] > 200:
+                counts[raw[i]] += 1
+
+    def curve(gamma):
+        table = []
+        for v in range(256):
+            x = v / 255
+            t = min(1.0, max(0.0, (x - 0.03) / 0.17))
+            weight = t * t * (3 - 2 * t)
+            table.append(round(255 * (x + (x ** (1 / gamma) - x) * weight)))
+        return table
+
+    def mean(table):
+        return sum(table[v] * n for v, n in enumerate(counts)) / sum(counts)
+
+    low, high = 1.0, 4.0
+    for _ in range(30):
+        middle = (low + high) / 2
+        if mean(curve(middle)) < target:
+            low = middle
+        else:
+            high = middle
+    table = bytes(curve(high))
+
+    for path, raw, w, h in images:
+        for c in range(3):
+            raw[c::4] = raw[c::4].translate(table)
+        save_rgba(raw, w, h, path)
+
+
+# ---------------------------------------------------------------------------
 # 자르기
 # ---------------------------------------------------------------------------
 
@@ -257,13 +467,17 @@ def body_center(path, horizontal, ratio=0.7):
     return ((left + right) / 2, (top + bottom) / 2, body)
 
 
-def make_tank(sheet, box, out, body_px, canvas):
-    """차체 한가운데를 캔버스 한가운데에 맞추고, 차체 너비를 한 블록으로 맞춘다."""
+def make_tank(sheet, box, out, body_px, canvas, pixels):
+    """차체 한가운데를 캔버스 한가운데에 맞추고, 차체 너비를 한 블록으로 맞춘다.
+
+    자리는 원본 [sheet] 에서 재고 그림은 씻은 [pixels] 에서 가져온다.
+    """
     crop(sheet, box, out)
     horizontal = out.endswith("_right.png") or out.endswith("_left.png")
     cx, cy, body = body_center(out, horizontal)
     scale = body_px / body
 
+    crop(pixels, box, out)
     w, h = size_of(out)
     run(["magick", out, "-filter", "Box",
          "-resize", f"{max(1, round(w * scale))}x{max(1, round(h * scale))}!",
