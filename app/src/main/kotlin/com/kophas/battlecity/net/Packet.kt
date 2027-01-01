@@ -69,6 +69,14 @@ class PacketWriter(val buffer: ByteArray) {
     fun toByteArray(): ByteArray = buffer.copyOf(length)
 }
 
+/**
+ * 적힌 것보다 짧게 잘린 패킷.
+ *
+ * 같은 포트로 무엇이 올지는 우리가 정할 수 없다. 세션은 이 예외만 골라 패킷을 버린다.
+ * 다른 예외까지 삼키면 규칙 쪽 버그가 조용히 묻힌다.
+ */
+class MalformedPacketException(message: String) : RuntimeException(message)
+
 class PacketReader(private val buffer: ByteArray, private val limit: Int) {
 
     var position: Int = 0
@@ -76,7 +84,10 @@ class PacketReader(private val buffer: ByteArray, private val limit: Int) {
 
     val remaining: Int get() = limit - position
 
-    fun byte(): Int = buffer[position++].toInt() and 0xFF
+    fun byte(): Int {
+        if (position >= limit) throw MalformedPacketException("$limit 바이트를 넘겨 읽으려 했다")
+        return buffer[position++].toInt() and 0xFF
+    }
 
     fun bool(): Boolean = byte() != 0
 
@@ -102,6 +113,7 @@ class PacketReader(private val buffer: ByteArray, private val limit: Int) {
 
     fun text(): String {
         val size = byte()
+        if (size > remaining) throw MalformedPacketException("글자 $size 바이트가 들어 있지 않다")
         val value = buffer.decodeToString(position, position + size)
         position += size
         return value

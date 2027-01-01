@@ -64,14 +64,38 @@ class TouchControlsTest {
     }
 
     @Test
-    fun `손잡이는 테두리 밖으로 나가지 않는다`() {
+    fun `멀리 밀면 중심이 따라와 손잡이가 테두리를 넘지 않는다`() {
         val (x, y) = stickCenter()
         val radius = controls.stickRadius()
         controls.onDown(0, x, y)
-        controls.onMove(0, x + radius * 10f, y)
+        controls.onMove(0, x + radius * 3f, y)
 
-        assertEquals(x + radius, controls.state.stickKnobX, 0.5f)
-        assertEquals(y, controls.state.stickKnobY, 0.5f)
+        assertEquals("손잡이는 손가락 밑이다", x + radius * 3f, controls.state.stickKnobX, 0.5f)
+        assertEquals(radius, controls.state.stickKnobX - controls.state.stickOriginX, 0.5f)
+    }
+
+    @Test
+    fun `멀리 밀었어도 조금만 되돌리면 반대로 간다`() {
+        val (x, y) = stickCenter()
+        val radius = controls.stickRadius()
+        controls.onDown(0, x, y)
+        controls.onMove(0, x + radius * 3f, y)
+        // 중심이 따라오지 않으면 세 배를 되돌아와야 한다.
+        controls.onMove(0, x + radius * 1.5f, y)
+        assertEquals(Direction.LEFT, controls.state.direction)
+    }
+
+    @Test
+    fun `대각선에서 손끝이 떨려도 방향이 흔들리지 않는다`() {
+        val (x, y) = stickCenter()
+        val push = controls.stickRadius() * 0.6f
+        controls.onDown(0, x, y)
+        controls.onMove(0, x + push, y - push * 0.9f)
+        assertEquals(Direction.RIGHT, controls.state.direction)
+        controls.onMove(0, x + push * 0.95f, y - push)
+        assertEquals("가던 쪽을 지킨다", Direction.RIGHT, controls.state.direction)
+        controls.onMove(0, x + push * 0.6f, y - push)
+        assertEquals("확실히 꺾으면 바뀐다", Direction.UP, controls.state.direction)
     }
 
     @Test
@@ -96,10 +120,21 @@ class TouchControlsTest {
     // --- 버튼 -------------------------------------------------------------
 
     @Test
-    fun `FIRE 를 누르면 한 번만 나간다`() {
+    fun `FIRE 를 누르고 있으면 이어서 쏜다`() {
+        // 간격은 탱크 쿨타임이 정한다. 여기서는 쏘고 싶다는 뜻만 이어 준다.
         controls.onDown(0, controls.fireCenterX(), controls.fireCenterY())
         assertTrue("누른 틱에 나간다", controls.consume().fire)
-        assertFalse("누르고 있어도 다시 나오지 않는다", controls.consume().fire)
+        assertTrue("누르고 있는 동안 이어진다", controls.consume().fire)
+        controls.onUp(0)
+        assertFalse("떼면 멈춘다", controls.consume().fire)
+    }
+
+    @Test
+    fun `한 틱 안에 눌렀다 떼도 한 발은 나간다`() {
+        controls.onDown(0, controls.fireCenterX(), controls.fireCenterY())
+        controls.onUp(0)
+        assertTrue(controls.consume().fire)
+        assertFalse(controls.consume().fire)
     }
 
     @Test
@@ -176,6 +211,7 @@ class TouchControlsTest {
         assertFalse(controls.state.stickActive)
         assertFalse(controls.state.moving)
         assertFalse(controls.state.firePressed)
+        assertFalse("놓친 누름이 다음 판에 나가지 않는다", controls.consume().fire)
     }
 
     // --- 화면 크기 --------------------------------------------------------

@@ -175,6 +175,11 @@ object Messages {
         val stageIndex: Int,
         val playerCount: Int,
         val gridHash: Long,
+        /**
+         * 이 판의 첫 틱. Host 가 START 를 낼 때 채운다.
+         *
+         * 판마다 커지므로 이 값으로 **거듭 온 START** 와 **지난 판 스냅샷**을 가려낸다.
+         */
         val startTick: Long,
         /** 방장이 정한 규칙. 판정에 영향을 주므로 함께 보낸다. */
         val mapSize: Int = 1,
@@ -262,6 +267,8 @@ object Messages {
         val direction: Int,
         val hp: Int,
         val specialActive: Boolean,
+        /** 특수기가 찬 정도 0..1. 참가자 화면의 SPECIAL 버튼이 이것으로 차오른다. */
+        val specialReady: Float = 1f,
     )
 
     data class ProjectileState(
@@ -301,6 +308,10 @@ object Messages {
         val baseShielded: Boolean = false,
         /** 최근에 바뀐 셀. Client 는 이것으로만 맵을 고친다. */
         val tiles: List<TileChange> = emptyList(),
+        /** 끝난 까닭. [com.kophas.battlecity.gameplay.MatchState.EndReason] 의 차례. */
+        val endReason: Int = 0,
+        /** 이긴 자리들. Client 가 스스로 가리지 않도록 Host 가 정한 것을 보낸다. */
+        val winners: List<Int> = emptyList(),
     )
 
     fun writeSnapshot(writer: PacketWriter, value: Snapshot): PacketWriter {
@@ -310,6 +321,7 @@ object Messages {
             .short(value.enemiesRemaining)
             .byte(flags(value.baseDestroyed, value.baseShielded, false))
             .byte(value.baseHits.coerceIn(0, 255))
+            .byte(value.endReason or (value.winners.fold(0) { mask, slot -> mask or (1 shl slot) } shl 4))
             .byte(value.tanks.size)
         for (tank in value.tanks) {
             writer.short(tank.id)
@@ -318,6 +330,7 @@ object Messages {
                 .position(tank.y)
                 .byte(tank.direction or (if (tank.specialActive) 0x10 else 0))
                 .byte(tank.hp)
+                .byte((tank.specialReady.coerceIn(0f, 1f) * 255f).toInt())
         }
         writer.byte(value.projectiles.size)
         for (projectile in value.projectiles) {
@@ -343,6 +356,7 @@ object Messages {
         val enemies = reader.short()
         val baseFlags = reader.byte()
         val baseHits = reader.byte()
+        val outcome = reader.byte()
 
         val tankCount = reader.byte()
         val tanks = ArrayList<TankState>(tankCount)
@@ -353,6 +367,7 @@ object Messages {
             val y = reader.position()
             val heading = reader.byte()
             val hp = reader.byte()
+            val specialReady = reader.byte() / 255f
             tanks += TankState(
                 id = id,
                 slot = (packed and 0xF) - 1,
@@ -363,6 +378,7 @@ object Messages {
                 direction = heading and 0xF,
                 hp = hp,
                 specialActive = heading and 0x10 != 0,
+                specialReady = specialReady,
             )
         }
 
@@ -399,6 +415,8 @@ object Messages {
             scores = scores,
             baseShielded = baseFlags and 2 != 0,
             tiles = tiles,
+            endReason = outcome and 0xF,
+            winners = (0 until Protocol.MAX_PLAYERS).filter { outcome and (0x10 shl it) != 0 },
         )
     }
 

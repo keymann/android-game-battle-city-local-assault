@@ -5,6 +5,7 @@ import com.kophas.battlecity.gameplay.GameWorld
 import com.kophas.battlecity.gameplay.MatchState
 import com.kophas.battlecity.gameplay.Tank
 import com.kophas.battlecity.map.TileType
+import kotlin.math.abs
 
 /**
  * 게임 상태와 패킷 사이를 옮긴다. (계획서 §35)
@@ -36,6 +37,7 @@ object SnapshotBridge {
                     direction = tank.direction.ordinal,
                     hp = tank.hp.coerceIn(0, 255),
                     specialActive = tank.specialActive,
+                    specialReady = tank.specialReadyRatio,
                 )
             },
             projectiles = world.projectiles.active.filter { it.active }.map { projectile ->
@@ -51,10 +53,41 @@ object SnapshotBridge {
                 Messages.ScoreState(slot.index, slot.kills, slot.lives, slot.eliminated)
             },
             baseShielded = world.map.baseShielded,
-            tiles = world.map
-                .collectChanges(Protocol.TILE_REDUNDANCY, Protocol.MAX_TILE_CHANGES)
+            tiles = changedCells(world)
                 .map { Messages.TileChange(it, world.map.typeAtIndex(it).id.toInt()) },
+            endReason = match.endReason.ordinal,
+            winners = match.winners,
         )
+
+    /** 방금 바뀐 셀이 먼저다. 남는 자리에 예전에 바뀐 셀을 돌아가며 싣는다. */
+    private fun changedCells(world: GameWorld): List<Int> {
+        val fresh = world.map.collectChanges(Protocol.TILE_REDUNDANCY, Protocol.MAX_TILE_CHANGES)
+        val room = minOf(Protocol.TILE_SWEEP, Protocol.MAX_TILE_CHANGES - fresh.size)
+        return (fresh + world.map.sweepChanges(room)).distinct()
+    }
+
+    /**
+     * 두 장에 걸친 같은 번호가 정말 같은 탱크인가.
+     *
+     * 번호는 돌려 쓴다. 부서진 자리에서 새로 나온 자리까지를 이어 그리면 탱크가 맵을
+     * 가로질러 미끄러진다.
+     */
+    fun isSameTank(before: Messages.TankState, after: Messages.TankState?): Boolean =
+        after != null && before.slot == after.slot &&
+            before.faction == after.faction && before.type == after.type &&
+            abs(before.x - after.x) + abs(before.y - after.y) < TELEPORT_PX
+
+    /** 포탄은 꺾지 않는다. 방향이 다르거나 뒤로 갔으면 다른 포탄이다. */
+    fun isSameProjectile(before: Messages.ProjectileState, after: Messages.ProjectileState?): Boolean {
+        if (after == null || before.direction != after.direction || before.piercing != after.piercing) return false
+        val direction = Direction.VALUES[before.direction.coerceIn(0, 3)]
+        val forward = (after.x - before.x) * direction.dx + (after.y - before.y) * direction.dy
+        val aside = (after.x - before.x) * direction.dy + (after.y - before.y) * direction.dx
+        return forward >= 0f && forward < TELEPORT_PX && abs(aside) < 1f
+    }
+
+    /** 이보다 멀리 갔으면 옮겨 간 것이 아니라 새로 나온 것이다. 두 블록. */
+    private const val TELEPORT_PX = 128f
 
     /**
      * 받은 상태를 세계에 얹는다.
@@ -88,14 +121,16 @@ object SnapshotBridge {
             val tank = world.tanks.firstOrNull { it.id == state.id }
                 ?: spawnGhost(world, state, colorOf)
                 ?: continue
-            val old = before[state.id]
+            val old = before[state.id]?.takeIf { isSameTank(it, state) }
             // 겉모습도 매번 다시 맞춘다. 번호는 풀에서 돌려 쓰므로, 부서진 탱크가
             // 쓰던 번호를 다음 탱크가 물려받는다. 자리와 갈래와 색을 갱신하지 않으면
             // 다시 나온 탱크가 **앞사람 모습**으로 그려진다.
-            tank.faction = factionOf(state)
-            tank.type = typeOf(state)
-            tank.ownerSlot = state.slot
-            tank.colorSlot = colorSlotOf(state, colorOf)
+            world.dressRemoteTank(
+                tank, factionOf(state), typeOf(state), state.slot, colorSlotOf(state, colorOf),
+            )
+            tank.specialCooldownRemaining = tank.specialCooldown * (1f - state.specialReady)
+            // 규칙을 굴리지 않아도 이동 소리와 궤도는 움직이는지를 물어본다.
+            tank.moving = old != null && (old.x != state.x || old.y != state.y)
             tank.x = blend(old?.x, state.x, alpha)
             tank.y = blend(old?.y, state.y, alpha)
             tank.direction = Direction.VALUES[state.direction.coerceIn(0, 3)]
@@ -137,7 +172,7 @@ object SnapshotBridge {
 
         for (state in latest.projectiles) {
             val projectile = world.projectiles.obtain() ?: break
-            val old = before[state.id]
+            val old = before[state.id]?.takeIf { isSameProjectile(it, state) }
             projectile.launch(
                 fromX = blend(old?.x, state.x, alpha),
                 fromY = blend(old?.y, state.y, alpha),

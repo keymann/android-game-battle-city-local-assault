@@ -105,6 +105,9 @@ class TankAi(
     private var patrolTimer = 0f
     private var aimTimer = 0f
     private var stuckTimer = 0f
+
+    /** 물러날 곳이 막혀 돌아서기로 했다. 물러나는 상태를 벗어나면 풀린다. */
+    private var cornered = false
     private var lastX = Float.NaN
     private var lastY = Float.NaN
     private var patrolDirection = Direction.UP
@@ -132,6 +135,7 @@ class TankAi(
         lastY = Float.NaN
         patrolDirection = tank.direction
         avoidDirection = tank.direction.opposite
+        cornered = false
     }
 
     // -----------------------------------------------------------------------
@@ -180,7 +184,8 @@ class TankAi(
         if (shouldRetreat(tank, threat)) {
             // 위협의 반대쪽으로 방향을 잡는다. 경로를 그리지 않는 이유는, 도망은
             // 최단 경로가 아니라 "지금 당장 멀어지는 쪽" 이 맞기 때문이다.
-            if (threat != null) {
+            // 몰린 뒤에는 골라 둔 길을 지킨다. 다시 반대쪽으로 돌리면 막힌 벽을 또 민다.
+            if (threat != null && !cornered) {
                 avoidDirection = Direction.fromVector(
                     tank.centerX - threat.centerX,
                     tank.centerY - threat.centerY,
@@ -188,6 +193,7 @@ class TankAi(
             }
             return State.AVOID
         }
+        cornered = false
 
         // 본진을 가진 쪽은 본진이 먼저다. 계획서 §10 의 우선순위 그대로다.
         if (defendsBase && !world.map.baseDestroyed) {
@@ -237,9 +243,20 @@ class TankAi(
             }
 
             State.AVOID -> {
-                steerIfPassable(world, tank, avoidDirection)
-                tank.moving = true
-                shootIfAimed(world, tank, allowTurn = false)
+                // 구석에 몰렸다. 막힌 쪽을 계속 밀면 둘이 등을 맞댄 채 끝까지 서 있는다.
+                // 겨눌 수 있으면 돌아서서 싸우고, 아니면 다른 길로 빠진다.
+                if (stuckTimer >= settings.stuckSeconds) {
+                    cornered = true
+                    avoidDirection = pickOpenDirection(world, tank)
+                    stuckTimer = 0f
+                }
+                if (cornered && shootIfAimed(world, tank, allowTurn = true)) {
+                    tank.moving = false
+                } else {
+                    steerIfPassable(world, tank, avoidDirection)
+                    tank.moving = true
+                    shootIfAimed(world, tank, allowTurn = false)
+                }
                 useSpecial(world, tank)
             }
         }
@@ -417,7 +434,10 @@ class TankAi(
                 // 본진을 노리는 중이라면 본진 자체는 장애물이 아니라 표적이다.
                 if (type == TileType.BASE) return isBase
                 // 벽돌은 부수며 나아가는 성향이면 그대로 쏜다. 어차피 길이 열린다.
-                if (type == TileType.BRICK && profile.breakWalls) return true
+                // 본진 방벽은 누구나 쏜다. 못 쏘면 그 앞에 줄지어 서 있기만 한다.
+                // 멀리서부터 쏘게 하면 본진이 그만큼 빨리 무너지므로 앞마당에 와서만 쏜다.
+                val atGate = isBase && distance <= BASE_APPROACH_RADIUS * Constants.BLOCK_PX
+                if (type == TileType.BRICK && (profile.breakWalls || atGate)) return true
                 return false
             }
             travelled += Constants.CELL_PX
@@ -545,7 +565,8 @@ class TankAi(
         }
 
         // 돌아갈 길이 없다. 그제서야 벽을 부수는 경로를 본다.
-        if (!profile.breakWalls) return
+        // 벽을 부수지 않는 성향도 여기서는 부순다. 벽돌에 갇히면 그 자리에 영영 서 있고
+        // 뒤에 나온 COM 까지 줄줄이 막힌다. 그 성향은 평소 조준에만 남는다.
         pathLength = nav.findPath(start, goals, allowSoft = true, out = pathBuffer)
         pathUsedSoft = pathLength > 0
         if (pathLength > 0) goalNode = pathBuffer[pathLength - 1]
@@ -554,25 +575,32 @@ class TankAi(
     private fun goalNodes(world: GameWorld, tank: Tank): IntArray? {
         val baseAlive = attacksBase && !world.map.baseDestroyed
         // 본진 임무를 받은 COM 은 눈앞의 적에게 끌려다니지 않는다. 쏘기는 쏜다.
-        if (missionBase && baseAlive) return baseApproachNodes(world)
+        if (missionBase && baseAlive) return baseApproachNodes(world, tank)
 
         val threat = world.tanks.firstOrNull { it.id == targetTankId && it.alive }
         if (threat != null) {
             singleGoal[0] = nav.nodeAt(threat.x, threat.y)
             return singleGoal
         }
-        return if (baseAlive) baseApproachNodes(world) else null
+        return if (baseAlive) baseApproachNodes(world, tank) else null
     }
 
     /** 본진 자리에는 올라설 수 없다. 앞마당의 설 수 있는 칸들을 목적지로 삼는다. */
-    private fun baseApproachNodes(world: GameWorld): IntArray? {
+    private fun baseApproachNodes(world: GameWorld, tank: Tank): IntArray? {
         val (baseX, baseY) = world.baseCellCenter()
         val center = nav.nodeAt(
             baseX - Constants.BLOCK_PX * 0.5f,
             baseY - Constants.BLOCK_PX * 0.5f,
         )
         val around = nav.freeNodesAround(center, BASE_APPROACH_RADIUS)
-        return if (around.isEmpty()) null else around
+        if (around.isEmpty()) return null
+        // 오는 동안에는 가까운 칸이면 된다. 처음부터 줄을 맞추면 멀리서 쏘고 만다.
+        if (nav.nodeAt(tank.x, tank.y) !in around) return around
+        // 포탄은 네 방향으로만 난다. 앞마당에 닿았으면 본진과 줄이 맞는 칸으로 옮긴다.
+        val column = nav.nodeX(center)
+        val row = nav.nodeY(center)
+        val aligned = around.filter { nav.nodeX(it) == column || nav.nodeY(it) == row }
+        return if (aligned.isEmpty()) around else aligned.toIntArray()
     }
 
     /**

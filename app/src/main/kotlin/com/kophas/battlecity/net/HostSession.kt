@@ -70,6 +70,16 @@ class HostSession(
     fun isInResult(slot: Int): Boolean =
         slot == HOST_SLOT || (slot in inResult && lobby.slots.getOrNull(slot)?.connected == true)
 
+    /** START 를 받았다는 기척이 아직 없는 자리. 첫 입력이 오면 빠진다. */
+    private val awaitingStart = HashSet<Int>()
+    private var lastStartMs = 0L
+
+    /** 자리 번호 -> 마지막으로 받아들인 입력의 틱. 뒤바뀌어 온 옛 입력을 거른다. */
+    private val lastInputTick = HashMap<Int, Long>()
+
+    /** 마지막으로 내보낸 스냅샷의 틱. 다음 판의 시작 틱이 여기서 나온다. */
+    private var lastSnapshotTick = 0L
+
     /** 방을 연 시각. 목록에 "언제 열린 방인가" 로 나간다. */
     private val createdAtMs: Long = clock()
 
@@ -85,7 +95,8 @@ class HostSession(
      */
     fun prepareMatch(start: Messages.Start, nowMs: Long = clock()) {
         val before = pendingStart
-        pendingStart = start
+        // 시작 틱은 세션이 센다. 부르는 쪽은 아직 모르므로 덮어쓰지 않게 지킨다.
+        pendingStart = start.copy(startTick = before.startTick)
         if (lobby.started) return
         if (!rulesChanged(before, start)) return
         lobby.clearReady()
@@ -107,21 +118,27 @@ class HostSession(
         transport.poll { from, data, length -> receive(from, data, length, now) }
 
         for (slot in lobby.dropTimedOut(now)) {
-            peers.remove(slot)
-            latency.remove(slot)
-            inResult -= slot
-            listener?.onPlayerLeft(slot)
+            forget(slot)
             broadcastLobby(now, force = true)
         }
 
         if (lobby.tickCountdown()) {
-            val start = pendingStart.copy(playerCount = lobby.connectedCount)
+            val start = pendingStart.copy(
+                playerCount = lobby.connectedCount,
+                // 앞 판의 시작 틱보다도 커야 한다. 스냅샷 없이 끝난 판이 있을 수 있다.
+                startTick = maxOf(lastSnapshotTick, pendingStart.startTick) + 1,
+            )
             pendingStart = start
             inResult.clear()
+            lastInputTick.clear()
+            awaitingStart.clear()
+            awaitingStart += peers.keys
+            lastStartMs = now
             sendToAll(Messages.writeStart(writer, start))
             listener?.onMatchStart(start)
         }
 
+        resendStart(now)
         broadcastLobby(now, force = false)
         announce(now)
         ping(now)
@@ -136,6 +153,7 @@ class HostSession(
     fun reopenLobby(now: Long) {
         lobby.reopen(now)
         inResult.clear()
+        awaitingStart.clear()
         broadcastLobby(now, force = true)
     }
 
@@ -155,7 +173,12 @@ class HostSession(
         for (slot in staying) lobby.markReady(slot, true)
         // 결과 화면에 남지 않은 사람은 이번 판에서 빠진다. 준비를 기다리지 않는다.
         for (slot in lobby.slots) {
-            if (slot.connected && !slot.host && slot.index !in staying) lobby.leave(slot.index)
+            if (!slot.connected || slot.host || slot.index in staying) continue
+            // 빠졌다는 것을 알려야 한다. 주소를 남겨 두면 자리도 없는 사람에게 START 가
+            // 가서, 조종할 탱크가 없는 판에 끌려 들어간다.
+            peers[slot.index]?.let { send(it, Protocol.header(writer, Protocol.Type.HOST_CLOSED)) }
+            lobby.leave(slot.index)
+            forget(slot.index)
         }
         inResult.clear()
         broadcastLobby(now, force = true)
@@ -164,6 +187,7 @@ class HostSession(
 
     /** 상태 스냅샷을 모두에게. 20Hz 로 부른다. (계획서 §36) */
     fun sendSnapshot(snapshot: Messages.Snapshot) {
+        lastSnapshotTick = snapshot.tick
         sendToAll(Messages.writeSnapshot(writer, snapshot))
     }
 
@@ -175,7 +199,33 @@ class HostSession(
 
     // -----------------------------------------------------------------------
 
+    /** 떠난 자리에 매달린 것을 모두 지우고 알린다. */
+    private fun forget(slot: Int) {
+        peers.remove(slot)
+        latency.remove(slot)
+        lastInputTick.remove(slot)
+        inResult -= slot
+        awaitingStart -= slot
+        listener?.onPlayerLeft(slot)
+    }
+
+    private fun resendStart(now: Long) {
+        if (!lobby.started || awaitingStart.isEmpty()) return
+        if (now - lastStartMs < Protocol.START_RETRY_MS) return
+        lastStartMs = now
+        val packet = Messages.writeStart(writer, pendingStart)
+        for (slot in awaitingStart) peers[slot]?.let { send(it, packet) }
+    }
+
     private fun receive(from: Peer, data: ByteArray, length: Int, now: Long) {
+        try {
+            handle(from, data, length, now)
+        } catch (_: MalformedPacketException) {
+            // 잘린 패킷은 없던 것으로 친다. 여기서 터지면 방 전체가 내려간다.
+        }
+    }
+
+    private fun handle(from: Peer, data: ByteArray, length: Int, now: Long) {
         val reader = PacketReader(data, length)
         when (Protocol.readType(reader)) {
             Protocol.Type.DISCOVER -> sendAnnounceTo(from)
@@ -190,7 +240,14 @@ class HostSession(
 
             Protocol.Type.INPUT -> slotOf(from)?.let { slot ->
                 lobby.touch(slot, now)
-                listener?.onInput(slot, Messages.readInput(reader))
+                awaitingStart -= slot
+                val input = Messages.readInput(reader)
+                // UDP 는 순서를 지키지 않는다. 늦게 온 옛 입력을 먹이면 손을 뗐는데도
+                // 탱크가 한 번 더 움찔한다.
+                if (input.tick >= (lastInputTick[slot] ?: Long.MIN_VALUE)) {
+                    lastInputTick[slot] = input.tick
+                    listener?.onInput(slot, input)
+                }
             }
 
             Protocol.Type.HEARTBEAT -> slotOf(from)?.let { lobby.touch(it, now) }
@@ -210,10 +267,7 @@ class HostSession(
 
             Protocol.Type.LEAVE -> slotOf(from)?.let { slot ->
                 lobby.leave(slot)
-                peers.remove(slot)
-                latency.remove(slot)
-                inResult -= slot
-                listener?.onPlayerLeft(slot)
+                forget(slot)
                 broadcastLobby(now, force = true)
             }
 
@@ -240,6 +294,7 @@ class HostSession(
             return
         }
         peers[slot.index] = from
+        lastInputTick.remove(slot.index)
         send(
             from,
             Messages.writeJoinAck(writer, Messages.JoinAck(slot.index, join.tankType, slot.colorIndex)),

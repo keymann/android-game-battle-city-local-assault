@@ -27,8 +27,9 @@ object Protocol {
      *
      * 2: 스냅샷에 바뀐 셀과 본진 보호막을 싣는다. START 에 이번 판 맵 해시를 싣는다.
      * 3: 스냅샷에 본진 남은 발수와 탱크가 고른 색을 싣는다.
+     * 4: 스냅샷에 특수기 충전량 · 끝난 까닭 · 승자를 싣는다. START 의 시작 틱이 뜻을 갖는다.
      */
-    const val VERSION: Int = 3
+    const val VERSION: Int = 4
 
     /** 호스트가 여는 포트. */
     const val PORT: Int = 47654
@@ -72,6 +73,15 @@ object Protocol {
      */
     const val TILE_REDUNDANCY: Int = 3
 
+    /**
+     * 스냅샷마다 덧붙여 훑는 셀 수.
+     *
+     * [TILE_REDUNDANCY] 는 짧은 유실만 견딘다. Wi-Fi 가 0.2초만 끊겨도 부서진 벽이
+     * 참가자 화면에 영영 남는다. 지금까지 바뀐 셀을 조금씩 돌아가며 다시 보내면
+     * 얼마나 끊겼든 몇 초 안에 맞아떨어진다.
+     */
+    const val TILE_SWEEP: Int = 16
+
     /** 스냅샷 한 장에 실을 수 있는 셀 수. 패킷이 MTU 를 넘지 않게 잡았다. */
     const val MAX_TILE_CHANGES: Int = 100
 
@@ -82,6 +92,16 @@ object Protocol {
      * 타임아웃으로 자리가 비기까지 4초 동안 탱크가 계속 달리는 것을 막는다.
      */
     const val INPUT_IDLE_MS: Long = 300
+
+    /**
+     * START 를 거듭 보내는 간격. 참가자의 첫 입력이 올 때까지 보낸다.
+     *
+     * 한 번만 보내면 그 한 장을 잃은 사람만 로비에 남고 판은 그대로 시작된다.
+     */
+    const val START_RETRY_MS: Long = 200
+
+    /** 입장 답을 이만큼 기다린다. 넘으면 목록으로 돌려보낸다. */
+    const val JOIN_TIMEOUT_MS: Long = 5000
 
     /** 로비에서 START 를 누른 뒤 세는 시간. (계획서 §38) */
     const val COUNTDOWN_SECONDS: Int = 3
@@ -142,6 +162,8 @@ object Protocol {
     }
 
     object Deny {
+        /** 답이 없다. 패킷에 실리는 값이 아니라 참가자가 스스로 내린 결론이다. */
+        const val NO_RESPONSE: Int = 0
         const val VERSION_MISMATCH: Int = 1
         const val ROOM_FULL: Int = 2
         const val ALREADY_STARTED: Int = 3

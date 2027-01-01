@@ -171,25 +171,8 @@ class ScreenUi(private val catalog: SpriteCatalog) {
         color: Int = WHITE,
         alpha: Float = 1f,
     ) {
-        var cursor = x
-        for (char in value) {
-            catalog.glyph(char)?.let { glyph ->
-                batch.draw(
-                    region = glyph,
-                    x = box.x + cursor,
-                    y = box.y + y,
-                    width = size,
-                    height = size,
-                    // 판과 같은 층에 그린다. 아래층에 두면 판이 글자를 덮는다.
-                    layer = Constants.Layer.HUD,
-                    red = red(color),
-                    green = green(color),
-                    blue = blue(color),
-                    alpha = alpha,
-                )
-            }
-            cursor += size * TextLayout.ADVANCE
-        }
+        // 판과 같은 층에 그린다. 아래층에 두면 판이 글자를 덮는다.
+        batch.drawGlyphs(catalog, value, box.x + x, box.y + y, size, color, alpha)
     }
 
     fun centered(
@@ -229,12 +212,6 @@ class ScreenUi(private val catalog: SpriteCatalog) {
 
     /** 손가락은 화면 좌표로 온다. 조각 안쪽 좌표로 옮겨서 견준다. */
     fun hits(rect: Rect, x: Float, y: Float): Boolean = ((x - box.x) to (y - box.y)) in rect
-
-    private fun red(color: Int): Float = ((color ushr 16) and 0xFF) / 255f
-
-    private fun green(color: Int): Float = ((color ushr 8) and 0xFF) / 255f
-
-    private fun blue(color: Int): Float = (color and 0xFF) / 255f
 
     companion object {
         const val WHITE = 0xFFFFFF

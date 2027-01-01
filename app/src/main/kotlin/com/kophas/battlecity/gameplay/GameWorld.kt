@@ -55,8 +55,14 @@ class GameWorld(
         /** 탱크가 나왔다. 소리와 연출이 여기에 붙는다. */
         fun onTankSpawned(tank: Tank) = Unit
 
+        /** COM 이 나온 것만 안다. 스냅샷을 받는 쪽은 탱크를 놓기 전에 알아챈다. */
+        fun onEnemyAppeared() = Unit
+
         /** 포탄이 나갔다. */
         fun onFired(tank: Tank) = Unit
+
+        /** 포탄은 보이는데 누가 쐈는지 모른다. 스냅샷을 받는 쪽만 부른다. */
+        fun onShotHeard() = Unit
 
         /** 강철에 튕겼다. 부수지 못했다는 것을 알린다. */
         fun onSteelHit(x: Float, y: Float) = Unit
@@ -115,13 +121,25 @@ class GameWorld(
         ownerSlot: Int = -1,
     ): Tank? {
         val tank = tankPool.obtain() ?: return null
-        val stats = balance.statsFor(faction, type)
         val (px, py) = stage.blockToPx(blockIndex)
 
-        tank.faction = faction
-        tank.type = type
+        equip(tank, faction, type)
         tank.colorSlot = colorSlot
         tank.ownerSlot = ownerSlot
+        tank.spawnAt(px, py, direction)
+        tank.spawnGuardRemaining = balance.rules.spawnGuardSeconds
+
+        tanks += tank
+        spawnExplosion(Explosion.Kind.SPAWN, tank.centerX, tank.centerY, Tank.SIZE)
+        listener?.onTankSpawned(tank)
+        return tank
+    }
+
+    /** 갈래와 종류에 맞는 능력치를 채운다. Host 와 Client 가 같은 표를 쓴다. */
+    private fun equip(tank: Tank, faction: Tank.Faction, type: Tank.Type) {
+        val stats = balance.statsFor(faction, type)
+        tank.faction = faction
+        tank.type = type
         tank.attackPower = stats.attackPower
         tank.defensePower = stats.defensePower
         tank.maxHp = balance.rules.maxHp
@@ -133,20 +151,12 @@ class GameWorld(
         tank.specialDuration = stats.specialDurationSeconds
         tank.shieldDamageReduction = stats.damageReduction
         tank.dashSpeedMultiplier = stats.speedMultiplier
-        tank.spawnAt(px, py, direction)
-        tank.spawnGuardRemaining = balance.rules.spawnGuardSeconds
-
-        tanks += tank
-        spawnExplosion(Explosion.Kind.SPAWN, tank.centerX, tank.centerY, Tank.SIZE)
-        listener?.onTankSpawned(tank)
-        return tank
     }
 
     /**
      * Host 가 보낸 탱크를 그대로 받아 놓는다. (계획서 §35 Host -> Client)
      *
-     * Client 는 규칙을 굴리지 않는다. 능력치를 다시 계산하지도, 스폰 연출을 내지도
-     * 않는다. 화면에 그릴 것을 세계에 앉히기만 한다. id 는 Host 가 정한 것을 쓴다.
+     * Client 는 규칙을 굴리지 않는다. 화면에 그릴 것을 세계에 앉히기만 한다. id 는 Host 가 정한 것을 쓴다.
      * 그래야 다음 스냅샷에서 같은 탱크를 알아본다.
      */
     fun adoptRemoteTank(
@@ -160,17 +170,71 @@ class GameWorld(
         y: Float,
         direction: Direction,
     ): Tank? {
-        val tank = tanks.firstOrNull { it.id == id } ?: tankPool.obtainAt(id) ?: return null
-        if (tank !in tanks) tanks += tank
-        tank.faction = faction
-        tank.type = type
-        tank.colorSlot = colorSlot
-        tank.ownerSlot = ownerSlot
-        tank.maxHp = balance.rules.maxHp
+        val tank = tankById(id) ?: tankPool.obtainAt(id)?.also { tanks += it } ?: return null
+        // 풀에서 꺼낸 것에는 앞 주인의 능력치가 남아 있다. 같은 종류여도 한 번은 채운다.
+        equip(tank, faction, type)
+        dressRemoteTank(tank, faction, type, ownerSlot, colorSlot)
         tank.spawnAt(x, y, direction)
         tank.spawnGuardRemaining = 0f
         return tank
     }
+
+    /**
+     * 겉모습과 능력치를 Host 가 말한 대로 맞춘다.
+     *
+     * 번호를 돌려 쓰므로 같은 번호에 다른 종류가 올 수 있다. 특수기까지 갈아 끼우지
+     * 않으면 방어형이 대시 잔상을 끌고, SPECIAL 버튼이 사라지기도 한다.
+     */
+    fun dressRemoteTank(tank: Tank, faction: Tank.Faction, type: Tank.Type, ownerSlot: Int, colorSlot: Int) {
+        if (tank.faction != faction || tank.type != type) equip(tank, faction, type)
+        tank.ownerSlot = ownerSlot
+        tank.colorSlot = colorSlot
+    }
+
+    /**
+     * [preferred] 부터 살펴 비어 있는 리스폰 자리를 고른다. 모두 찼으면 null.
+     *
+     * 선 탱크 위에 겹쳐 나오면 서로에게 막혀 둘 다 한 발짝도 못 움직인다. 제 자리가
+     * 차 있으면 다른 사람 자리를, 그것도 차 있으면 가까운 빈 칸을 쓴다. 자리 하나를
+     * 깔고 앉은 COM 때문에 영영 못 나오는 일이 없어야 한다.
+     */
+    fun freeSpawnBlock(preferred: Int): Int? {
+        if (isBlockFree(preferred)) return preferred
+        stage.playerSpawnBlocks.firstOrNull { isBlockFree(it) }?.let { return it }
+
+        val px = preferred % stage.blocksX
+        val py = preferred / stage.blocksX
+        for (radius in 1..SPAWN_SEARCH_RADIUS) {
+            for (dy in -radius..radius) {
+                for (dx in -radius..radius) {
+                    if (maxOf(abs(dx), abs(dy)) != radius) continue
+                    val x = px + dx
+                    val y = py + dy
+                    if (x !in 0 until stage.blocksX || y !in 0 until stage.blocksY) continue
+                    val block = y * stage.blocksX + x
+                    if (isBlockFree(block)) return block
+                }
+            }
+        }
+        return null
+    }
+
+    private fun isBlockFree(block: Int): Boolean {
+        val (x, y) = stage.blockToPx(block)
+        val cellX = map.toCellX(x)
+        val cellY = map.toCellY(y)
+        for (dy in 0 until Constants.CELLS_PER_BLOCK) {
+            for (dx in 0 until Constants.CELLS_PER_BLOCK) {
+                if (map.typeAt(cellX + dx, cellY + dy).blocksTank) return false
+            }
+        }
+        val size = Constants.BLOCK_PX
+        return tanks.none {
+            it.alive && it.x < x + size && it.x + Tank.SIZE > x && it.y < y + size && it.y + Tank.SIZE > y
+        }
+    }
+
+    fun tankById(id: Int): Tank? = tanks.firstOrNull { it.id == id }
 
     fun despawn(tank: Tank) {
         tank.alive = false
@@ -183,7 +247,12 @@ class GameWorld(
     // -----------------------------------------------------------------------
 
     fun update(deltaSeconds: Float) {
-        if (gameOver) return
+        if (gameOver) {
+            // 규칙은 멈추되 터지던 것은 끝까지 터진다. 같이 멈추면 본진이 부서지는 순간의
+            // 불꽃이 결과 화면으로 넘어갈 때까지 허공에 박혀 있다.
+            updateEffectsOnly(deltaSeconds)
+            return
+        }
 
         for (tank in tanks) {
             if (!tank.alive) continue
@@ -194,9 +263,7 @@ class GameWorld(
         }
 
         updateProjectiles(deltaSeconds)
-
-        for (explosion in explosions.active) explosion.update(deltaSeconds)
-        explosions.releaseIf { it.finished.also { done -> if (done) it.active = false } }
+        updateEffectsOnly(deltaSeconds)
 
         if (map.baseDestroyed && !gameOver) {
             gameOver = true
@@ -205,9 +272,9 @@ class GameWorld(
     }
 
     /**
-     * 연출만 흘려보낸다. Client 가 쓴다. (계획서 §4.2)
+     * 연출만 흘려보낸다. Client 와, 승패가 갈린 뒤의 Host 가 쓴다. (계획서 §4.2)
      *
-     * 이동도 충돌도 하지 않는다. 그것은 Host 가 정하고 스냅샷으로 내려 준다.
+     * 이동도 충돌도 하지 않는다. Client 는 그것을 스냅샷으로 받는다.
      * 폭발 애니메이션까지 멈추면 화면이 죽은 것처럼 보이므로 그것만 굴린다.
      */
     fun updateEffectsOnly(deltaSeconds: Float) {
@@ -423,7 +490,7 @@ class GameWorld(
     }
 
     /** 총구 화염. 포신 끝에서 진행 방향으로 뻗는다. */
-    private fun muzzleFlash(tank: Tank) {
+    fun muzzleFlash(tank: Tank) {
         val offset = Tank.SIZE * 0.55f
         spawnExplosion(
             kind = Explosion.Kind.MUZZLE,
@@ -457,15 +524,19 @@ class GameWorld(
     }
 
     private fun resolveProjectile(projectile: Projectile) {
-        val centerX = projectile.centerX
-        val centerY = projectile.centerY
-
-        if (centerX < 0f || centerY < 0f || centerX >= map.widthPx || centerY >= map.heightPx) {
+        val outside = projectile.centerX < 0f || projectile.centerY < 0f ||
+            projectile.centerX >= map.widthPx || projectile.centerY >= map.heightPx
+        if (outside) {
             explodeProjectile(projectile, Explosion.Kind.BULLET_HIT)
             return
         }
-
         // 탱크 충돌이 타일보다 먼저다. 벽에 붙어 있는 탱크를 맞힐 수 있어야 한다.
+        if (hitTanks(projectile)) return
+        hitTiles(projectile)
+    }
+
+    /** @return 탱크에 막혀 포탄이 사라졌으면 true. 관통탄은 맞히고도 계속 난다. */
+    private fun hitTanks(projectile: Projectile): Boolean {
         for (tank in tanks) {
             if (!tank.alive) continue
             if (tank.id == projectile.ownerId) continue
@@ -476,113 +547,92 @@ class GameWorld(
             applyDamage(tank, projectile.power, projectile.ownerId)
             if (!projectile.piercing) {
                 explodeProjectile(projectile, Explosion.Kind.BULLET_HIT)
-                return
+                return true
             }
         }
+        return false
+    }
 
-        // 포탄은 탱크 중앙에서 나가므로 셀 경계에 정확히 걸친다.
-        // 중심 셀 하나만 보면 옆 셀에 있는 벽을 지나쳐 버린다. AABB 전체를 본다.
-        val minCellX = map.toCellX(projectile.x)
-        val maxCellX = map.toCellX(projectile.x + Projectile.SIZE - CELL_EPSILON)
-        val minCellY = map.toCellY(projectile.y)
-        val maxCellY = map.toCellY(projectile.y + Projectile.SIZE - CELL_EPSILON)
+    private fun hitTiles(projectile: Projectile) {
+        val (cellX, cellY) = firstBlockedCell(projectile) ?: return
 
-        var cellX = -1
-        var cellY = -1
-        outer@ for (cy in minCellY..maxCellY) {
-            for (cx in minCellX..maxCellX) {
-                if (map.typeAt(cx, cy).blocksBullet) {
-                    cellX = cx
-                    cellY = cy
-                    break@outer
-                }
-            }
-        }
-        if (cellX < 0) return
-
-        // 원작처럼 탱크 폭만큼(셀 2칸) 뚫린다.
-        val impacts = impactCells(projectile, cellX, cellY)
         var stopped = false
         var brokeSomething = false
         var steelHit = false
-
-        for ((ix, iy) in impacts) {
+        // 원작처럼 탱크 폭만큼(셀 2칸) 뚫린다.
+        for ((ix, iy) in impactCells(projectile, cellX, cellY)) {
             val result = map.damageCell(ix, iy, projectile.piercing)
+            if (result.stopsBullet) stopped = true
             when (result) {
-                TileMap.DamageResult.DESTROYED -> {
+                TileMap.DamageResult.DESTROYED, TileMap.DamageResult.EXPLODED -> {
                     brokeSomething = true
-                    stopped = true
                     listener?.onBrickDestroyed(ix, iy)
+                    if (result == TileMap.DamageResult.EXPLODED) detonate(ix, iy)
                 }
 
-                TileMap.DamageResult.EXPLODED -> {
-                    brokeSomething = true
-                    stopped = true
-                    listener?.onBrickDestroyed(ix, iy)
-                    detonate(ix, iy)
-                }
+                TileMap.DamageResult.BLOCKED ->
+                    if (map.typeAt(ix, iy) == TileType.STEEL) steelHit = true
 
-                TileMap.DamageResult.BASE_SHIELDED -> {
-                    stopped = true
-                    listener?.onBaseShieldHit()
-                    spawnExplosion(
-                        Explosion.Kind.STEEL_HIT,
-                        (ix + 0.5f) * Constants.CELL_PX,
-                        (iy + 0.5f) * Constants.CELL_PX,
-                        Constants.BLOCK_PX,
-                    )
-                }
-
-                // 아직 버틴다. 부서지는 것보다 작게 터뜨려 둘을 구별한다.
-                TileMap.DamageResult.BASE_DAMAGED -> {
-                    stopped = true
-                    listener?.onBaseDamaged(map.baseHitsRemaining)
-                    spawnExplosion(
-                        Explosion.Kind.BRICK_BREAK,
-                        (ix + 0.5f) * Constants.CELL_PX,
-                        (iy + 0.5f) * Constants.CELL_PX,
-                        Constants.BLOCK_PX,
-                    )
-                }
-
-                TileMap.DamageResult.BASE_HIT -> {
-                    stopped = true
-                    spawnExplosion(
-                        Explosion.Kind.TANK,
-                        (ix + 0.5f) * Constants.CELL_PX,
-                        (iy + 0.5f) * Constants.CELL_PX,
-                        Constants.BLOCK_PX * 1.5f,
-                    )
-                }
-
-                TileMap.DamageResult.BLOCKED -> {
-                    stopped = true
-                    if (map.typeAt(ix, iy) == TileType.STEEL) {
-                        steelHit = true
-                    }
+                TileMap.DamageResult.BASE_SHIELDED,
+                TileMap.DamageResult.BASE_DAMAGED,
+                TileMap.DamageResult.BASE_HIT,
+                -> {
+                    // 본진은 여러 셀이지만 한 발은 한 번만 깎는다.
+                    showBaseHit(result, ix, iy)
+                    break
                 }
 
                 TileMap.DamageResult.NONE -> Unit
             }
-            if (result == TileMap.DamageResult.BASE_HIT ||
-                result == TileMap.DamageResult.BASE_DAMAGED ||
-                result == TileMap.DamageResult.BASE_SHIELDED
-            ) {
-                break
-            }
         }
+        if (!stopped) return
 
-        if (stopped) {
-            // 무엇에 막혔는지가 눈에 보여야 한다. 강철에 튕긴 것과 벽돌을 부순 것은
-            // 다음에 어디를 노려야 하는지가 달라진다.
-            val kind = when {
+        // 무엇에 막혔는지가 눈에 보여야 한다. 강철에 튕긴 것과 벽돌을 부순 것은
+        // 다음에 어디를 노려야 하는지가 달라진다.
+        if (steelHit) listener?.onSteelHit(projectile.centerX, projectile.centerY)
+        explodeProjectile(
+            projectile,
+            when {
                 brokeSomething -> Explosion.Kind.BRICK_BREAK
                 steelHit -> Explosion.Kind.STEEL_HIT
                 else -> Explosion.Kind.BULLET_HIT
+            },
+        )
+    }
+
+    /**
+     * 포탄이 걸친 셀 가운데 처음 막히는 곳.
+     *
+     * 포탄은 탱크 중앙에서 나가므로 셀 경계에 정확히 걸친다. 중심 셀 하나만 보면 옆
+     * 셀에 있는 벽을 지나쳐 버린다. AABB 전체를 본다.
+     */
+    private fun firstBlockedCell(projectile: Projectile): Pair<Int, Int>? {
+        val minCellX = map.toCellX(projectile.x)
+        val maxCellX = map.toCellX(projectile.x + Projectile.SIZE - CELL_EPSILON)
+        val minCellY = map.toCellY(projectile.y)
+        val maxCellY = map.toCellY(projectile.y + Projectile.SIZE - CELL_EPSILON)
+        for (cy in minCellY..maxCellY) {
+            for (cx in minCellX..maxCellX) {
+                if (map.typeAt(cx, cy).blocksBullet) return cx to cy
             }
-            if (steelHit) listener?.onSteelHit(projectile.centerX, projectile.centerY)
-            explodeProjectile(projectile, kind)
         }
+        return null
+    }
+
+    private fun showBaseHit(result: TileMap.DamageResult, cellX: Int, cellY: Int) {
+        val (kind, size) = when (result) {
+            TileMap.DamageResult.BASE_SHIELDED -> {
+                listener?.onBaseShieldHit()
+                Explosion.Kind.STEEL_HIT to Constants.BLOCK_PX
+            }
+            // 아직 버틴다. 부서지는 것보다 작게 터뜨려 둘을 구별한다.
+            TileMap.DamageResult.BASE_DAMAGED -> {
+                listener?.onBaseDamaged(map.baseHitsRemaining)
+                Explosion.Kind.BRICK_BREAK to Constants.BLOCK_PX
+            }
+            else -> Explosion.Kind.TANK to Constants.BLOCK_PX * 1.5f
+        }
+        spawnExplosion(kind, (cellX + 0.5f) * Constants.CELL_PX, (cellY + 0.5f) * Constants.CELL_PX, size)
     }
 
     /** 진행 방향에 수직으로 탱크 폭만큼 걸치는 셀들. */
@@ -736,6 +786,9 @@ class GameWorld(
         /** 포탄이 한 번에 전진할 수 있는 최대 거리. 셀(32px)의 1/4. */
         const val MAX_SUBSTEP_PX = 8f
         const val CELL_EPSILON = 0.001f
+
+        /** 리스폰 자리가 찼을 때 둘레를 살피는 폭. 블록 수. */
+        const val SPAWN_SEARCH_RADIUS = 3
         const val SLIDE_EPSILON = 1f
         const val MAX_CHAIN = 64
 

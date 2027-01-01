@@ -40,6 +40,19 @@ data class RoomSettings(
         MapSize.LARGE -> playerCount + 1
     }.coerceIn(MIN_GRID_PLAYERS, MAX_GRID_PLAYERS)
 
+    /** 패킷에 실려 온 방장 규칙을 입힌다. seed 는 방장만 알면 되므로 오지 않는다. */
+    fun withHostRules(
+        mapSize: Int,
+        friendlyFire: Boolean,
+        maxActiveEnemies: Int,
+        baseProtection: Boolean,
+    ): RoomSettings = copy(
+        mapSize = MapSize.entries.getOrElse(mapSize) { MapSize.STANDARD },
+        friendlyFire = friendlyFire,
+        maxActiveEnemies = maxActiveEnemies,
+        baseProtection = baseProtection,
+    )
+
     companion object {
         const val MIN_GRID_PLAYERS = 2
         const val MAX_GRID_PLAYERS = 4

@@ -10,6 +10,10 @@ import com.kophas.battlecity.render.SpriteCatalog
 import com.kophas.battlecity.render.StageBox
 import com.kophas.battlecity.render.TextLayout
 import com.kophas.battlecity.render.TextureRegion
+import com.kophas.battlecity.render.blue
+import com.kophas.battlecity.render.drawGlyphs
+import com.kophas.battlecity.render.green
+import com.kophas.battlecity.render.red
 
 /**
  * 로비 화면. (계획서 §28, §29, §38)
@@ -276,6 +280,12 @@ class LobbyScene(private val catalog: SpriteCatalog) {
 
             // 내 카드를 오래 누르고 있으면 얼마나 눌렀는지 카드 밑에 눈금으로 보여 준다.
             if (index == view.localSlot) {
+                // 카드 넉 장이 똑같이 생겼다. 어느 것이 내 자리인지부터 알아야 고친다.
+                if (holdProgress() <= 0f) {
+                    drawCentered(
+                        batch, "YOU", x + cardWidth * 0.5f, top + cardHeight + unit * 0.12f, unit * 0.5f, READY_COLOR,
+                    )
+                }
                 drawHoldGauge(batch, x, top + cardHeight, cardWidth, unit)
             }
 
@@ -283,8 +293,9 @@ class LobbyScene(private val catalog: SpriteCatalog) {
             if (slot?.host == true) {
                 batch.draw(
                     region = catalog.lobbyHost,
-                    x = box.x + x + cardWidth - badgeSize * 0.8f,
-                    y = box.y + top,
+                    // 카드 모서리 밖에 걸친다. 안쪽에 두면 세 글자 이름의 끝을 덮는다.
+                    x = box.x + x + cardWidth - badgeSize * 0.5f,
+                    y = box.y + top - badgeSize * 0.35f,
                     width = badgeSize * 0.7f,
                     height = badgeSize * 0.7f,
                     layer = Constants.Layer.HUD,
@@ -676,33 +687,13 @@ class LobbyScene(private val catalog: SpriteCatalog) {
         size: Float,
         color: Int = 0xFFFFFF,
     ) {
-        var cursor = x
-        for (char in text) {
-            catalog.glyph(char)?.let { glyph ->
-                batch.draw(
-                    region = glyph,
-                    x = box.x + cursor,
-                    y = box.y + y,
-                    width = size,
-                    height = size,
-                    // 판과 같은 층에 그린다. 아래층에 두면 판이 글자를 덮는다.
-                    layer = Constants.Layer.HUD,
-                    red = red(color),
-                    green = green(color),
-                    blue = blue(color),
-                )
-            }
-            cursor += size * GLYPH_ADVANCE
-        }
+        batch.drawGlyphs(catalog, text, box.x + x, box.y + y, size, color)
     }
 
-    private fun red(color: Int): Float = ((color ushr 16) and 0xFF) / 255f
-
-    private fun green(color: Int): Float = ((color ushr 8) and 0xFF) / 255f
-
-    private fun blue(color: Int): Float = (color and 0xFF) / 255f
-
     companion object {
+        /** 게임 설정 단추를 보여 주는가. 방 규칙은 방장 것이다. (계획서 §44.2) */
+        fun settingsAllowed(isHost: Boolean): Boolean = isHost
+
         /**
          * 로비 아래 큰 단추가 하는 일.
          *
@@ -710,9 +701,6 @@ class LobbyScene(private val catalog: SpriteCatalog) {
          * 화면에서 가장 크고 가운데 있는 것을 눌렀는데 아무 일도 없으면 고장으로
          * 읽히기 때문이다. 참가자가 준비할 곳은 여기밖에 없다.
          */
-        /** 게임 설정 단추를 보여 주는가. 방 규칙은 방장 것이다. (계획서 §44.2) */
-        fun settingsAllowed(isHost: Boolean): Boolean = isHost
-
         fun bottomAction(isHost: Boolean, canStart: Boolean): Action = when {
             !isHost -> Action.ToggleReady
             canStart -> Action.Start
@@ -782,7 +770,6 @@ class LobbyScene(private val catalog: SpriteCatalog) {
         private const val KEY_SIZE = 0.045f
         private const val KEYBOARD_TOP = 0.36f
 
-        private const val GLYPH_ADVANCE = TextLayout.ADVANCE
         /** 붙들기 눈금 두께. 카드 아래에 얇게 깐다. */
         private const val HOLD_GAUGE_HEIGHT = 0.22f
 

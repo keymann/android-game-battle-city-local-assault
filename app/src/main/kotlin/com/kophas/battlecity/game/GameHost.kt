@@ -19,7 +19,6 @@ import com.kophas.battlecity.net.Protocol
 import com.kophas.battlecity.net.RoomScanner
 import com.kophas.battlecity.net.UdpTransport
 import com.kophas.battlecity.render.AssetSource
-import com.kophas.battlecity.render.ControlsRenderer
 import com.kophas.battlecity.render.GameAssets
 import com.kophas.battlecity.render.NativeRenderer
 import com.kophas.battlecity.render.RendererBackend
@@ -81,13 +80,9 @@ class GameHost(
     private val viewport = Viewport(DEFAULT_LOGICAL, DEFAULT_LOGICAL)
     private val loop = GameLoop(this)
 
-    private var controlsRenderer: ControlsRenderer? = null
-    private var lobbyScene: LobbyScene? = null
-    private var menuScene: MainMenuScene? = null
-    private var roomListScene: RoomListScene? = null
-    private var gameSettingsScene: GameSettingsScene? = null
-    private var soundSettingsScene: SoundSettingsScene? = null
-    private var resultScene: ResultScene? = null
+    /** 그림이 올라와 있는 동안의 화면들. 서피스가 사라지면 통째로 버린다. */
+    @Volatile
+    private var deck: SceneDeck? = null
     private var audio: AudioDirector? = null
     private var playback: AndroidPlayback? = null
     private var scanner: RoomScanner? = null
@@ -111,6 +106,12 @@ class GameHost(
      */
     @Volatile
     private var screen: Screen = Screen.MENU
+        set(value) {
+            // 조이스틱을 민 채로 판이 끝나면 손 떼는 신호는 다음 화면이 받는다. 놓아주지
+            // 않으면 다음 판이 열리자마자 탱크가 혼자 달린다.
+            if (field != value && (field == Screen.BATTLE || value == Screen.BATTLE)) touch.onCancel()
+            field = value
+        }
 
     /**
      * 화면 위에 덮인 설정판. 두 장이 함께 열리는 일은 없다.
@@ -120,8 +121,6 @@ class GameHost(
      */
     @Volatile
     private var overlay: Overlay = Overlay.NONE
-    private var surfaceWidth = 0
-    private var surfaceHeight = 0
 
     /**
      * 이 방의 규칙. 로비에서 방장이 게임 설정 화면으로 고친다.
@@ -134,8 +133,7 @@ class GameHost(
     /** 이 기기의 소리 크기. 방과 무관하게 여기에만 걸린다. */
     private var deviceSettings = DeviceSettings()
 
-    /** 마지막으로 소리를 낸 카운트다운 초. 같은 초에 두 번 울리지 않게 한다. */
-    private var lastCountdownSecond = -1
+    private val countdown = CountdownSounds { audio?.play(it) }
 
     var preferVulkan: Boolean = true
 
@@ -207,15 +205,8 @@ class GameHost(
     }
 
     private fun resizeScenes(width: Int, height: Int) {
-        surfaceWidth = width
-        surfaceHeight = height
         touch.resize(width, height)
-        lobbyScene?.resize(width, height)
-        menuScene?.resize(width, height)
-        roomListScene?.resize(width, height)
-        gameSettingsScene?.resize(width, height)
-        soundSettingsScene?.resize(width, height)
-        resultScene?.resize(width, height)
+        deck?.resize(width, height)
     }
 
     // -----------------------------------------------------------------------
@@ -229,32 +220,32 @@ class GameHost(
     fun onTouchDown(pointerId: Int, x: Float, y: Float) {
         when (overlay) {
             Overlay.GAME_SETTINGS -> {
-                gameSettingsScene?.onDown(x, y)
+                deck?.gameSettings?.onDown(x, y)
                 return
             }
             Overlay.SOUND -> {
-                soundSettingsScene?.onDown(x, y)
+                deck?.soundSettings?.onDown(x, y)
                 return
             }
             Overlay.NONE -> Unit
         }
         when (screen) {
-            Screen.MENU -> menuScene?.onTap(x, y)
-            Screen.ROOMS -> roomListScene?.onDown(x, y)
+            Screen.MENU -> deck?.menu?.onTap(x, y)
+            Screen.ROOMS -> deck?.rooms?.onDown(x, y)
             Screen.LOBBY -> handleLobbyTap(x, y)
             Screen.BATTLE -> touch.onDown(pointerId, x, y)
-            Screen.RESULT -> resultScene?.onDown(x, y)
+            Screen.RESULT -> deck?.result?.onDown(x, y)
         }
     }
 
     fun onTouchMove(pointerId: Int, x: Float, y: Float) {
         when (overlay) {
             Overlay.GAME_SETTINGS -> {
-                gameSettingsScene?.onMove(x, y)
+                deck?.gameSettings?.onMove(x, y)
                 return
             }
             Overlay.SOUND -> {
-                soundSettingsScene?.onMove(x, y)
+                deck?.soundSettings?.onMove(x, y)
                 return
             }
             Overlay.NONE -> Unit
@@ -266,42 +257,34 @@ class GameHost(
         when (overlay) {
             Overlay.GAME_SETTINGS -> {
                 // 판을 닫고 규칙을 세션에 넘기는 일은 루프 스레드가 한다.
-                gameSettingsScene?.onUp(x, y)?.let { action -> touchWork.post { applyGameSettingsAction(action) } }
+                deck?.gameSettings?.onUp(x, y)?.let { action -> touchWork.post { applyGameSettingsAction(action) } }
                 return
             }
             Overlay.SOUND -> {
-                soundSettingsScene?.onUp(x, y)?.let { action -> touchWork.post { applySoundSettingsAction(action) } }
+                deck?.soundSettings?.onUp(x, y)?.let { action -> touchWork.post { applySoundSettingsAction(action) } }
                 return
             }
             Overlay.NONE -> Unit
         }
         when (screen) {
             Screen.MENU -> {
-                menuScene?.let { menu ->
+                deck?.menu?.let { menu ->
                     // 누른 자리에서 손을 떼야 눌린 것으로 본다. 끌어서 벗어나면 취소다.
                     val action = menu.onTap(x, y)
                     menu.onRelease()
                     touchWork.post { handleMenuAction(action) }
                 }
             }
-            Screen.ROOMS -> roomListScene?.onUp(x, y)?.let { action -> touchWork.post { handleRoomListAction(action) } }
-            Screen.LOBBY -> lobbyScene?.onRelease()
+            Screen.ROOMS -> deck?.rooms?.onUp(x, y)?.let { action -> touchWork.post { handleRoomListAction(action) } }
+            Screen.LOBBY -> deck?.lobby?.onRelease()
             Screen.BATTLE -> touch.onUp(pointerId)
-            Screen.RESULT -> resultScene?.onUp(x, y)?.let { action -> touchWork.post { handleResultAction(action) } }
+            Screen.RESULT -> deck?.result?.onUp(x, y)?.let { action -> touchWork.post { handleResultAction(action) } }
         }
     }
 
     fun onTouchCancel() {
-        gameSettingsScene?.onCancelTouch()
-        soundSettingsScene?.onCancelTouch()
-        resultScene?.onCancelTouch()
-        roomListScene?.onCancelTouch()
-        menuScene?.onRelease()
-        when (screen) {
-            Screen.LOBBY -> lobbyScene?.onRelease()
-            Screen.BATTLE -> touch.onCancel()
-            else -> Unit
-        }
+        deck?.cancelTouch()
+        touch.onCancel()
     }
 
     private fun handleMenuAction(action: MainMenuScene.Action) {
@@ -314,7 +297,7 @@ class GameHost(
             MainMenuScene.Action.JoinGame -> {
                 tap()
                 // 바로 붙지 않고 목록을 보여 준다. 방이 여럿일 수 있다. (계획서 §27)
-                roomListScene?.lastDenial = null
+                deck?.rooms?.lastDenial = null
                 screen = Screen.ROOMS
             }
 
@@ -334,7 +317,7 @@ class GameHost(
      * 들고 있어 다음 그림에 그대로 나가야 한다. 세션을 만지는 일만 루프로 넘긴다.
      */
     private fun handleLobbyTap(x: Float, y: Float) {
-        val lobby = lobbyScene ?: return
+        val lobby = deck?.lobby ?: return
         if (netDriver == null) return
         tap()
         val action = lobby.onTap(x, y)
@@ -350,7 +333,7 @@ class GameHost(
             }
             LobbyScene.Action.Start -> {
                 // 카운트다운이 시작될 때만 소리를 낸다. 아직 덜 모였으면 아무 일도 없다.
-                if (driver.startMatch(scene)) lastCountdownSecond = -1
+                if (driver.startMatch(scene)) countdown.reset()
             }
             LobbyScene.Action.CycleType -> driver.cycleTankType()
             LobbyScene.Action.CycleColor -> driver.cycleColor()
@@ -376,7 +359,7 @@ class GameHost(
                 } else if (driver.playAgain(scene)) {
                     // 준비를 다시 받지 않는다. 남아 있는 것이 곧 다시 하겠다는 뜻이다.
                     screen = Screen.LOBBY
-                    lastCountdownSecond = -1
+                    countdown.reset()
                     audio?.setTrack(AudioDirector.Track.LOBBY)
                 }
             }
@@ -405,14 +388,14 @@ class GameHost(
     private fun tap() = audio?.vibrate(AudioDirector.Haptic.UI_TAP)
 
     /** 목록에서 고른 방. 답을 기다리는 동안 목록을 그대로 두고 위에 표시만 한다. */
-    private var joiningRoom: com.kophas.battlecity.net.RoomScanner.Room? = null
+    private var joiningRoom: RoomScanner.Room? = null
 
     private fun handleRoomListAction(action: RoomListScene.Action) {
         tap()
         when (action) {
             RoomListScene.Action.Refresh -> {
                 scanner?.refresh()
-                roomListScene?.lastDenial = null
+                deck?.rooms?.lastDenial = null
             }
 
             RoomListScene.Action.Back -> {
@@ -423,8 +406,8 @@ class GameHost(
 
             is RoomListScene.Action.Join -> {
                 joiningRoom = action.room
-                roomListScene?.joining = action.room
-                roomListScene?.lastDenial = null
+                deck?.rooms?.joining = action.room
+                deck?.rooms?.lastDenial = null
                 hostAddress = action.room.peer.address
                 openRoom(NetRole.CLIENT, keepScanner = true)
             }
@@ -436,7 +419,7 @@ class GameHost(
     private fun cancelJoin() {
         if (joiningRoom == null) return
         joiningRoom = null
-        roomListScene?.joining = null
+        deck?.rooms?.joining = null
         closeRoom()
     }
 
@@ -449,36 +432,44 @@ class GameHost(
     private fun onJoinDenied(reason: Int) {
         val room = joiningRoom
         joiningRoom = null
-        roomListScene?.joining = null
+        deck?.rooms?.joining = null
         closeRoom()
 
         when (reason) {
             Protocol.Deny.ROOM_FULL -> {
                 // 자리가 날 수도 있으니 지우지 않고 잠근다.
                 room?.let { scanner?.markFull(it.peer) }
-                roomListScene?.lastDenial = "ROOM IS FULL"
+                deck?.rooms?.lastDenial = "ROOM IS FULL"
             }
 
             Protocol.Deny.ALREADY_STARTED -> {
                 // 이미 시작한 방은 들어갈 수 없다. 목록에 둘 이유가 없다.
                 room?.let { scanner?.remove(it.peer) }
-                roomListScene?.lastDenial = "GAME ALREADY STARTED"
+                deck?.rooms?.lastDenial = "GAME ALREADY STARTED"
             }
 
-            else -> roomListScene?.lastDenial = "CANNOT JOIN"
+            Protocol.Deny.NO_RESPONSE -> {
+                // 목록에 남은 것이 이미 닫힌 방이었다.
+                room?.let { scanner?.remove(it.peer) }
+                deck?.rooms?.lastDenial = "NO RESPONSE"
+            }
+
+            else -> deck?.rooms?.lastDenial = "CANNOT JOIN"
         }
+        // 주소를 실행 인자로 받아 곧장 붙으려던 판에는 아직 목록이 없다.
+        openScanner()
         screen = Screen.ROOMS
         audio?.play(AudioDirector.Event.NETWORK_LOST)
     }
 
     private fun enterLobby() {
         joiningRoom = null
-        roomListScene?.joining = null
+        deck?.rooms?.joining = null
         scanner?.close()
         scanner = null
         // 로비를 떠날 때 누르고 있던 것이 남아 있으면, 돌아온 뒤 손도 대지 않았는데
         // 붙들기가 이어진다. (→ [LobbyScene.Action.StartSolo])
-        lobbyScene?.onRelease()
+        deck?.lobby?.onRelease()
         screen = Screen.LOBBY
         audio?.setTrack(AudioDirector.Track.LOBBY)
     }
@@ -499,7 +490,7 @@ class GameHost(
 
     /** 게임 설정. 방 규칙은 방장 것이라 방장이 아니면 열지 않는다. (계획서 §44.2) */
     private fun openGameSettings() {
-        val settings = gameSettingsScene ?: return
+        val settings = deck?.gameSettings ?: return
         val driver = netDriver
         if (driver != null && driver.role != NetRole.HOST) return
         settings.open(roomSettings)
@@ -507,7 +498,7 @@ class GameHost(
     }
 
     private fun openSoundSettings() {
-        val settings = soundSettingsScene ?: return
+        val settings = deck?.soundSettings ?: return
         settings.open(deviceSettings)
         overlay = Overlay.SOUND
     }
@@ -566,7 +557,7 @@ class GameHost(
      * 판마다 새 seed 를 쓴다. 같은 맵을 거듭 보려고 여는 것이 아니다.
      */
     private fun startSoloMatch() {
-        lobbyScene?.onRelease()
+        deck?.lobby?.onRelease()
         // 방을 닫기 전에 고른 것을 챙긴다. 닫고 나면 로비 현황이 사라진다.
         val profile = localProfile()
         Log.i(TAG, "혼자 판을 연다 (히든): $profile")
@@ -648,7 +639,7 @@ class GameHost(
             keepScanner -> Screen.ROOMS
             else -> Screen.LOBBY
         }
-        lastCountdownSecond = -1
+        countdown.reset()
         audio?.setTrack(if (role == NetRole.LOCAL) AudioDirector.Track.BATTLE else AudioDirector.Track.LOBBY)
     }
 
@@ -688,10 +679,10 @@ class GameHost(
         val current = scene ?: return
         val driver = netDriver
         val solo = driver == null || driver.role == NetRole.LOCAL
-        resultScene?.solo = solo
-        resultScene?.showPresence = !solo && driver?.role == NetRole.HOST
-        resultScene?.presenceOf = { slot -> driver?.isPresentInResult(slot) ?: true }
-        resultScene?.show(
+        deck?.result?.solo = solo
+        deck?.result?.showPresence = !solo && driver?.role == NetRole.HOST
+        deck?.result?.presenceOf = { slot -> driver?.isPresentInResult(slot) ?: true }
+        deck?.result?.show(
             match = current.matchState,
             stageIndex = current.stage,
             localSlot = current.localSlot,
@@ -722,12 +713,12 @@ class GameHost(
         }
         if (screen == Screen.LOBBY) {
             returnToMenu()
-            roomListScene?.lastDenial = "HOST DISCONNECTED"
+            deck?.rooms?.lastDenial = "HOST DISCONNECTED"
             screen = Screen.ROOMS
             return
         }
-        resultScene?.showPresence = false
-        resultScene?.showHostLost(current.matchState, current.stage, current.localSlot)
+        deck?.result?.showPresence = false
+        deck?.result?.showHostLost(current.matchState, current.stage, current.localSlot)
         screen = Screen.RESULT
     }
 
@@ -738,14 +729,14 @@ class GameHost(
      */
     private fun onStartRejected() {
         returnToMenu()
-        roomListScene?.lastDenial = "MAP MISMATCH"
+        deck?.rooms?.lastDenial = "MAP MISMATCH"
         screen = Screen.ROOMS
     }
 
     private fun enterBattle() {
-        lobbyScene?.onRelease()
+        deck?.lobby?.onRelease()
         screen = Screen.BATTLE
-        lastCountdownSecond = -1
+        countdown.go()
         audio?.setTrack(AudioDirector.Track.BATTLE)
     }
 
@@ -784,7 +775,7 @@ class GameHost(
         when (screen) {
             Screen.MENU -> {
                 scanner?.update()
-                menuScene?.let { menu ->
+                deck?.menu?.let { menu ->
                     menu.playerName = playerName.ifBlank { DEFAULT_NAME }
                     menu.roomsFound = scanner?.roomCount
                 }
@@ -795,7 +786,7 @@ class GameHost(
                 scanner?.update()
                 // 붙는 중이면 세션도 굴려야 한다. 답(자리 배정 · 거절)이 여기로 온다.
                 netDriver?.onTick()
-                roomListScene?.let { list ->
+                deck?.rooms?.let { list ->
                     list.rooms = scanner?.list.orEmpty()
                     list.scanning = list.rooms.isEmpty() && scanner != null
                 }
@@ -805,9 +796,9 @@ class GameHost(
             Screen.LOBBY -> {
                 netDriver?.onTick()
                 // 붙들기는 시간을 세는 일이라 루프가 굴린다. 다 누르면 혼자 판이 열린다.
-                lobbyScene?.update(tickSeconds)?.let { applyLobbyAction(it) }
+                deck?.lobby?.update(tickSeconds)?.let { applyLobbyAction(it) }
                 // 판이 열리면 세션이 알려 준다. 화면은 그 신호를 따라간다.
-                updateCountdownAudio()
+                countdown.update(netDriver?.countdownTicks ?: 0)
                 return
             }
 
@@ -816,7 +807,7 @@ class GameHost(
                 // 남아 있는 사람 수는 계속 바뀐다. 마지막 한 명이 나가면 버튼이 잠긴다.
                 netDriver?.let { driver ->
                     if (driver.role == NetRole.HOST) {
-                        resultScene?.peersPresent = driver.resultPeerCount
+                        deck?.result?.peersPresent = driver.resultPeerCount
                     }
                 }
                 return
@@ -837,27 +828,6 @@ class GameHost(
         }
 
         currentScene.update(tickSeconds)
-    }
-
-    /**
-     * 카운트다운 소리. (계획서 §38)
-     *
-     * 방장이 시작을 누르면 세 번 울리고 마지막에 출발 신호가 난다. 화면의 숫자만
-     * 두면 조이스틱에 손을 올려 둔 사람이 못 본다.
-     */
-    private fun updateCountdownAudio() {
-        val ticks = netDriver?.countdownTicks ?: 0
-        if (ticks <= 0) {
-            // 세다가 끝났으면 출발 신호. 취소돼서 0이 된 경우와 가른다.
-            if (lastCountdownSecond == 0) audio?.play(AudioDirector.Event.COUNTDOWN_GO)
-            lastCountdownSecond = -1
-            return
-        }
-        // 남은 초. 3, 2, 1 순으로 줄어든다.
-        val second = (ticks + TICKS_PER_SECOND - 1) / TICKS_PER_SECOND
-        if (second == lastCountdownSecond) return
-        lastCountdownSecond = second
-        audio?.play(AudioDirector.Event.COUNTDOWN_TICK)
     }
 
     /**
@@ -886,12 +856,13 @@ class GameHost(
         if (width <= 0 || height <= 0) return
 
         batch.begin()
+        if (screen != Screen.BATTLE || overlay != Overlay.NONE) deck?.backdrop?.render(batch, width, height)
         // 설정은 혼자 화면을 다 쓴다. 뒤에 메뉴가 비쳐 보이면 어느 쪽을 누르는
         // 것인지 헷갈리고, 판 밖으로 삐져나온 글자가 설정의 일부처럼 읽힌다.
         if (overlay != Overlay.NONE) {
             when (overlay) {
-                Overlay.GAME_SETTINGS -> gameSettingsScene?.render(batch)
-                Overlay.SOUND -> soundSettingsScene?.render(batch)
+                Overlay.GAME_SETTINGS -> deck?.gameSettings?.render(batch)
+                Overlay.SOUND -> deck?.soundSettings?.render(batch)
                 Overlay.NONE -> Unit
             }
             batch.end()
@@ -900,11 +871,11 @@ class GameHost(
         }
 
         when (screen) {
-            Screen.MENU -> menuScene?.render(batch)
+            Screen.MENU -> deck?.menu?.render(batch)
 
-            Screen.ROOMS -> roomListScene?.render(batch)
+            Screen.ROOMS -> deck?.rooms?.render(batch)
 
-            Screen.LOBBY -> lobbyScene?.let { lobby ->
+            Screen.LOBBY -> deck?.lobby?.let { lobby ->
                 // 로비에서는 맵을 그리지 않는다. 아직 어떤 판인지 정해지지 않았다.
                 netDriver?.fillLobbyView(lobby.view)
                 lobby.render(batch)
@@ -912,7 +883,7 @@ class GameHost(
 
             Screen.BATTLE -> renderBattle(width, height)
 
-            Screen.RESULT -> resultScene?.render(batch)
+            Screen.RESULT -> deck?.result?.render(batch)
         }
         batch.end()
         finishFrame()
@@ -938,7 +909,7 @@ class GameHost(
         currentScene.render(batch, viewport)
         // 조작 UI 는 맵 위에, 화면 픽셀 좌표로 그린다. 맵과 함께 늘었다 줄었다 하면
         // 안 된다. 손가락 크기는 해상도가 아니라 기기 크기를 따르기 때문이다.
-        controlsRenderer?.render(
+        deck?.controls?.render(
             batch,
             touch,
             currentScene.tankOfSlot(currentScene.localSlot),
@@ -972,13 +943,7 @@ class GameHost(
                 closeRoomOffMainThread()
                 scanner?.close()
                 scanner = null
-                controlsRenderer = null
-                lobbyScene = null
-                menuScene = null
-                roomListScene = null
-                gameSettingsScene = null
-                soundSettingsScene = null
-                resultScene = null
+                deck = null
                 audio?.stopAllLoops()
                 playback?.release()
                 playback = null
@@ -1018,15 +983,9 @@ class GameHost(
         // 밸런스 값은 코드가 아니라 balance.json 에서 온다. (계획서 §41-19)
         balance = BalanceConfig.load(source)
 
-        controlsRenderer = ControlsRenderer(art)
-        lobbyScene = LobbyScene(art)
-        menuScene = MainMenuScene(art)
-        roomListScene = RoomListScene(art)
-        resultScene = ResultScene(art)
-        gameSettingsScene = GameSettingsScene(art)
-        soundSettingsScene = SoundSettingsScene(art).apply {
+        deck = SceneDeck(art).also {
             // 슬라이더를 끄는 동안 바로 들려야 고른 값이 맞는지 알 수 있다.
-            onDeviceChanged = { device ->
+            it.soundSettings.onDeviceChanged = { device ->
                 deviceSettings = device
                 applyVolumes()
             }
@@ -1078,7 +1037,6 @@ class GameHost(
         const val DEFAULT_LOGICAL = 832f
         const val DEFAULT_PLAYERS = 4
         const val DEFAULT_NAME = "P1"
-        const val TICKS_PER_SECOND = 60
 
         // 원작의 검은 배경. 맵 밖 레터박스 영역이 된다.
         const val CLEAR_R = 0.05f

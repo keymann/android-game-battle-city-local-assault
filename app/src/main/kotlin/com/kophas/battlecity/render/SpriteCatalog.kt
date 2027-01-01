@@ -121,7 +121,7 @@ class SpriteCatalog(private val assets: GameAssets) {
         Palette(
             playerColors = entries.map { parseColor(it["color"]?.asString, 0xFFFFFF) }.toIntArray(),
             playerNames = entries.map { it["name"]?.asString ?: "" },
-            comColor = parseColor(node("tanks", "palette", "com", "color")?.asString, 0x9AA3AE),
+            comColor = parseColor(node("tanks", "palette", "com", "color")?.asString, 0xC9D1DB),
         )
     }
 

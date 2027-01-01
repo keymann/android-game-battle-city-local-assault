@@ -14,6 +14,7 @@ import com.kophas.battlecity.map.StageData
 import com.kophas.battlecity.map.StageGenerator
 import com.kophas.battlecity.net.Messages
 import com.kophas.battlecity.net.Protocol
+import com.kophas.battlecity.net.RemoteEffects
 import com.kophas.battlecity.net.SnapshotBridge
 import com.kophas.battlecity.render.GameAssets
 import com.kophas.battlecity.render.HudRenderer
@@ -93,6 +94,11 @@ class BattleScene(
      */
     var reducedEffects: Boolean = false
 
+    private val sounds = BattleSounds(audio = { audio }, localSlot = { localSlot })
+
+    /** 참가자 화면의 폭발과 효과음. 규칙을 굴리지 않으므로 스냅샷에서 되살린다. */
+    private val remoteEffects = RemoteEffects()
+
     /** 승패 소리는 한 번만 낸다. */
     private var resultAnnounced = false
 
@@ -152,7 +158,9 @@ class BattleScene(
         world = GameWorld(stage, balance, GameWorld.Config(friendlyFire = room.friendlyFire))
         // 본진 내구도는 balance.json, 보호막은 방 설정이 정한다.
         world.map.configureBase(balance.rules.baseHits, room.baseProtection)
-        world.listener = MatchBridge()
+        // 참가자는 점수를 세지 않는다. 소리만 붙인다.
+        world.listener = if (role == NetRole.CLIENT) sounds else MatchBridge()
+        remoteEffects.reset()
 
         resultAnnounced = false
         finishReported = false
@@ -183,7 +191,9 @@ class BattleScene(
     private fun spawnPlayer(slot: MatchState.Slot) {
         if (slot.eliminated) return
         val stage = world.stage
-        val block = stage.playerSpawnBlocks[slot.index % stage.playerSpawnBlocks.size]
+        val own = stage.playerSpawnBlocks[slot.index % stage.playerSpawnBlocks.size]
+        // 둘레까지 꽉 찼으면 다음 틱에 다시 본다.
+        val block = world.freeSpawnBlock(own) ?: return
         val tank = world.spawnTank(
             faction = Tank.Faction.PLAYER,
             type = slot.tankType,
@@ -260,6 +270,7 @@ class BattleScene(
 
     /** Host 가 보낸 상태를 그대로 얹는다. 규칙은 굴리지 않는다. */
     fun applySnapshot(latest: Messages.Snapshot, previous: Messages.Snapshot?, alpha: Float) {
+        remoteEffects.observe(world, latest)
         // 색은 패킷에 없다. START 로 받은 프로필에서 되짚는다. 자리 번호를 색으로 쓰면
         // 로비에서 색을 바꾼 사람이 남의 색으로 보인다.
         SnapshotBridge.apply(world, latest, previous, alpha) { slot ->
@@ -269,8 +280,13 @@ class BattleScene(
             phaseOrdinal = latest.phase,
             enemiesRemaining = latest.enemiesRemaining,
             scores = latest.scores.map {
-                MatchState.RemoteScore(it.slot, it.kills, it.lives, it.eliminated)
+                val tank = latest.tanks.firstOrNull { tank -> tank.slot == it.slot }
+                MatchState.RemoteScore(
+                    it.slot, it.kills, it.lives, it.eliminated, tank?.id ?: -1, tank?.hp ?: 0,
+                )
             },
+            endReasonOrdinal = latest.endReason,
+            winners = latest.winners,
         )
     }
 
@@ -351,14 +367,7 @@ class BattleScene(
 
         if (!resultAnnounced && match.phase != MatchState.Phase.PLAYING) {
             resultAnnounced = true
-            sound.stopAllLoops()
-            sound.play(
-                if (match.phase == MatchState.Phase.VICTORY) {
-                    AudioDirector.Event.VICTORY
-                } else {
-                    AudioDirector.Event.GAME_OVER
-                },
-            )
+            sounds.announceResult(match.phase)
         }
     }
 
@@ -423,6 +432,7 @@ class BattleScene(
 
     fun render(batch: SpriteBatch, viewport: Viewport) {
         worldRenderer.reducedEffects = reducedEffects
+        worldRenderer.localSlot = localSlot
         worldRenderer.render(world, batch, viewport, elapsedSeconds)
         hudRenderer.latencyMs = networkLatencyMs
         hudRenderer.online = networkOnline
@@ -439,40 +449,16 @@ class BattleScene(
 
     // -----------------------------------------------------------------------
 
-    /** [GameWorld] 의 판정 결과를 [MatchState] 규칙으로 옮긴다. */
-    private inner class MatchBridge : GameWorld.Listener {
-
-        override fun onTankSpawned(tank: Tank) {
-            if (tank.faction == Tank.Faction.ENEMY) audio?.play(AudioDirector.Event.ENEMY_SPAWN)
-        }
-
-        override fun onFired(tank: Tank) {
-            audio?.play(AudioDirector.Event.TANK_FIRE)
-            if (tank.ownerSlot == localSlot) audio?.vibrate(AudioDirector.Haptic.TANK_FIRE)
-        }
-
-        override fun onSteelHit(x: Float, y: Float) {
-            audio?.play(AudioDirector.Event.BULLET_HIT_STEEL)
-        }
-
-        override fun onProjectileHit(x: Float, y: Float) {
-            audio?.play(AudioDirector.Event.BULLET_HIT_BRICK)
-        }
-
-        override fun onSpecialActivated(tank: Tank, special: BalanceConfig.Special) {
-            audio?.play(
-                when (special) {
-                    BalanceConfig.Special.PIERCING -> AudioDirector.Event.SPECIAL_PIERCING
-                    BalanceConfig.Special.SHIELD -> AudioDirector.Event.SPECIAL_SHIELD
-                    BalanceConfig.Special.DASH -> AudioDirector.Event.SPECIAL_DASH
-                    BalanceConfig.Special.NONE -> return
-                },
-            )
-            if (tank.ownerSlot == localSlot) audio?.vibrate(AudioDirector.Haptic.SPECIAL)
-        }
+    /**
+     * [GameWorld] 의 판정 결과를 [MatchState] 규칙으로 옮긴다. 규칙을 굴리는 쪽만 붙인다.
+     *
+     * 소리는 [BattleSounds] 가 낸다. 여기서는 점수와 승패에 닿는 것만 거들고, 나머지
+     * 신호는 그대로 흘려보낸다.
+     */
+    private inner class MatchBridge : GameWorld.Listener by sounds {
 
         override fun onTankDamaged(tank: Tank, amount: Int, attackerId: Int) {
-            if (tank.ownerSlot == localSlot) audio?.vibrate(AudioDirector.Haptic.TAKE_DAMAGE)
+            sounds.onTankDamaged(tank, amount, attackerId)
             val dealer = slotOfTank[attackerId] ?: -1
             if (tank.faction == Tank.Faction.ENEMY) {
                 match.onEnemyDamaged(dealer, amount)
@@ -482,12 +468,7 @@ class BattleScene(
         }
 
         override fun onTankDestroyed(tank: Tank, killerId: Int) {
-            if (tank.faction == Tank.Faction.PLAYER) {
-                audio?.play(AudioDirector.Event.PLAYER_DEATH)
-                if (tank.ownerSlot == localSlot) audio?.vibrate(AudioDirector.Haptic.PLAYER_DEATH)
-            } else {
-                audio?.play(AudioDirector.Event.TANK_EXPLOSION)
-            }
+            sounds.onTankDestroyed(tank, killerId)
             val killerSlot = slotOfTank[killerId] ?: -1
             if (tank.faction == Tank.Faction.ENEMY) {
                 match.onEnemyDestroyed(killerSlot)
@@ -497,27 +478,13 @@ class BattleScene(
         }
 
         override fun onBrickDestroyed(cellX: Int, cellY: Int) {
-            audio?.play(AudioDirector.Event.BRICK_DESTROY)
+            sounds.onBrickDestroyed(cellX, cellY)
             // 벽이 사라지면 길이 바뀐다. AI 격자를 낡은 것으로 표시한다.
             director.onMapChanged()
         }
 
-        override fun onBaseShieldHit() {
-            // 막아 냈다는 것을 알려야 한다. 조용하면 그냥 빗나간 줄 안다.
-            audio?.play(AudioDirector.Event.BULLET_HIT_STEEL)
-            audio?.vibrate(AudioDirector.Haptic.TAKE_DAMAGE)
-        }
-
-        override fun onBaseDamaged(hitsRemaining: Int) {
-            // 본진이 깎였다는 것은 판이 기울었다는 뜻이다. 조용히 넘기면 모르고 지나간다.
-            // 파괴음(BASE_DESTROY)은 쓰지 않는다. 아직 끝난 것이 아니다.
-            audio?.play(AudioDirector.Event.BRICK_DESTROY)
-            audio?.vibrate(AudioDirector.Haptic.TAKE_DAMAGE)
-        }
-
         override fun onBaseDestroyed() {
-            audio?.play(AudioDirector.Event.BASE_DESTROY)
-            audio?.vibrate(AudioDirector.Haptic.BASE_DESTROY)
+            sounds.onBaseDestroyed()
             match.onBaseDestroyed()
         }
     }
