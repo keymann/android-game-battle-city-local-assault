@@ -10,6 +10,7 @@ import com.kophas.battlecity.gameplay.GameWorld
 import com.kophas.battlecity.gameplay.MatchState
 import com.kophas.battlecity.gameplay.PlayerProfile
 import com.kophas.battlecity.gameplay.Tank
+import com.kophas.battlecity.map.MapLayout
 import com.kophas.battlecity.map.StageData
 import com.kophas.battlecity.map.StageGenerator
 import com.kophas.battlecity.net.Messages
@@ -181,7 +182,7 @@ class BattleScene(
         Log.i(
             TAG,
             "스테이지 #$stageIndex: ${stage.blocksX}x${stage.blocksY} 블록(16:9), " +
-                "바이옴=${stage.theme.biome} " +
+                "맵=${stage.theme.layout} 바이옴=${stage.theme.biome} " +
                 "연결=${stage.report?.hardConnectedRatio} 출구=${stage.report?.baseExitCount} " +
                 "공정=${stage.report?.fairnessScore} 점수=${stage.report?.score} | " +
                 "COM ${match.totalEnemies}기(동시 ${match.maxActiveEnemies}) 해시=${stage.gridHash}",
@@ -218,7 +219,9 @@ class BattleScene(
 
     /** 미리 만들어 둔 스테이지. 해시를 먼저 알아야 해서 판보다 앞서 만든다. */
     private var preparedStage: StageData? = null
-    private var preparedKey: Triple<Long, Int, Int>? = null
+    private var preparedKey: StageKey? = null
+
+    private data class StageKey(val seed: Long, val stageIndex: Int, val grid: Int, val layout: MapLayout)
 
     /**
      * 판을 열기 전에 스테이지를 미리 만들고 해시를 돌려준다. (계획서 §35)
@@ -231,24 +234,28 @@ class BattleScene(
      *   쓰면 방장이 방금 고른 맵 크기가 해시에 들어가지 않는다.
      */
     fun prepareStage(seed: Long, stageIndex: Int, playerCount: Int, room: RoomSettings): Long {
-        val grid = room.gridPlayerCount(playerCount)
-        val key = Triple(seed, stageIndex, grid)
+        val key = stageKey(seed, stageIndex, playerCount, room)
         if (preparedKey != key) {
-            preparedStage = generator.generate(seed, grid, stageIndex)
+            preparedStage = generate(key)
             preparedKey = key
         }
         return preparedStage?.gridHash ?: 0L
     }
 
     private fun takeStage(seed: Long, stageIndex: Int, playerCount: Int): StageData {
-        // 맵 크기는 방 설정이 한 단계 좁히거나 넓힌다.
-        val grid = room.gridPlayerCount(playerCount)
-        val key = Triple(seed, stageIndex, grid)
+        val key = stageKey(seed, stageIndex, playerCount, room)
         val ready = preparedStage?.takeIf { preparedKey == key }
         preparedStage = null
         preparedKey = null
-        return ready ?: generator.generate(seed, grid, stageIndex)
+        return ready ?: generate(key)
     }
+
+    /** 맵을 정하는 값 전부. 맵 크기는 방 설정이 한 단계 좁히거나 넓힌다. */
+    private fun stageKey(seed: Long, stageIndex: Int, playerCount: Int, room: RoomSettings) =
+        StageKey(seed, stageIndex, room.gridPlayerCount(playerCount), room.layoutFor(seed, stageIndex))
+
+    private fun generate(key: StageKey): StageData =
+        generator.generate(key.seed, key.grid, key.stageIndex, key.layout)
 
     /** Host 가 정한 seed 로 판을 다시 연다. Client 가 START 를 받았을 때 부른다. */
     fun beginStage(seed: Long, stageIndex: Int, playerCount: Int) {

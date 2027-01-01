@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "comment": "게임 규칙과 밸런스 값. 코드에 하드코딩하지 않는다 (계획서 §7 중요 구현 원칙, §41-19).",
 
   "rules": {
@@ -85,14 +85,40 @@
   "enemyTanks": {
     "ATTACK": { "label": "공격형 COM", "attackPower": 3, "defensePower": 1, "moveSpeed": 2, "fireRate": 2 },
     "DEFENSE": { "label": "방어형 COM", "attackPower": 2, "defensePower": 3, "moveSpeed": 1, "fireRate": 2 },
-    "SPEED": { "label": "스피드형 COM", "attackPower": 1, "defensePower": 1, "moveSpeed": 3, "fireRate": 3 }
+    "SPEED": { "label": "스피드형 COM", "attackPower": 1, "defensePower": 1, "moveSpeed": 3, "fireRate": 3 },
+
+    "comment_monsters": "COM 전용 넷. burstCount 는 몰아 쏘는 발수, specialWindup 은 돌격 전에 멈춰 서는 시간, specialRadiusCells 는 폭발 반경(셀)이다.",
+    "SNIPER": { "label": "저격형 COM", "attackPower": 3, "defensePower": 1, "moveSpeed": 1, "fireRate": 1, "shellSpeedScale": 1.25 },
+    "TWIN": { "label": "연사형 COM", "attackPower": 1, "defensePower": 2, "moveSpeed": 2, "fireRate": 1, "burstCount": 3, "burstIntervalSeconds": 0.2 },
+    "RAM": {
+      "label": "돌격형 COM", "attackPower": 1, "defensePower": 3, "moveSpeed": 2, "fireRate": 1,
+      "special": "CHARGE", "specialCooldownSeconds": 5.0, "specialDurationSeconds": 1.5,
+      "specialWindupSeconds": 0.6, "speedMultiplier": 3.0, "specialPower": 3
+    },
+    "BOMBER": {
+      "label": "자폭형 COM", "attackPower": 1, "defensePower": 1, "moveSpeed": 2, "fireRate": 1,
+      "special": "BOMB", "specialCooldownSeconds": 9.0, "specialDurationSeconds": 1.3,
+      "specialPower": 4, "specialRadiusCells": 3
+    }
   },
 
   "enemyMix": {
     "comment": "COM 타입 출현 비율. 합이 100 이 아니어도 가중치로 정규화한다.",
-    "ATTACK": 35,
-    "DEFENSE": 30,
-    "SPEED": 35
+    "ATTACK": 24,
+    "DEFENSE": 20,
+    "SPEED": 20,
+    "SNIPER": 9,
+    "TWIN": 9,
+    "RAM": 9,
+    "BOMBER": 9
+  },
+
+  "enemyUnlock": {
+    "comment": "이만큼 나온 뒤부터 섞인다 (지금까지 나온 COM 의 비율). 낯선 적을 하나씩 선보인다.",
+    "TWIN": 0.15,
+    "SNIPER": 0.25,
+    "RAM": 0.35,
+    "BOMBER": 0.45
   },
 
   "ai": {
@@ -151,6 +177,57 @@
         "breakWalls": false,
         "reactionSeconds": 0.45,
         "patrolIntervalSeconds": 1.5
+      },
+      "SNIPER": {
+        "label": "저격형 AI",
+        "comment": "멀리서 천천히 겨눈다. 다가오면 물러난다.",
+        "sightRangeBlocks": 16.0,
+        "fireRangeBlocks": 14.0,
+        "baseFocus": 0.1,
+        "holdRadiusBlocks": 2.5,
+        "retreatHpRatio": 0.0,
+        "breakWalls": false,
+        "reactionSeconds": 0.8,
+        "patrolIntervalSeconds": 2.5,
+        "keepDistanceBlocks": 4.0
+      },
+      "TWIN": {
+        "label": "연사형 AI",
+        "comment": "세 발을 몰아 쏘고 쉰다. 쉬는 사이가 반격할 때다.",
+        "sightRangeBlocks": 9.0,
+        "fireRangeBlocks": 7.0,
+        "baseFocus": 0.2,
+        "holdRadiusBlocks": 2.5,
+        "retreatHpRatio": 0.0,
+        "breakWalls": true,
+        "reactionSeconds": 0.4,
+        "patrolIntervalSeconds": 2.0
+      },
+      "RAM": {
+        "label": "돌격형 AI",
+        "comment": "줄이 맞으면 멈춰 힘을 모았다가 들이받는다.",
+        "sightRangeBlocks": 10.0,
+        "fireRangeBlocks": 5.0,
+        "baseFocus": 0.1,
+        "holdRadiusBlocks": 2.5,
+        "retreatHpRatio": 0.0,
+        "breakWalls": true,
+        "reactionSeconds": 0.4,
+        "patrolIntervalSeconds": 2.0,
+        "chargeRangeBlocks": 6.0
+      },
+      "BOMBER": {
+        "label": "자폭형 AI",
+        "comment": "쏘지 않고 붙어서 터진다. 길을 막은 벽돌만 쏜다.",
+        "sightRangeBlocks": 12.0,
+        "fireRangeBlocks": 0.0,
+        "baseFocus": 0.4,
+        "holdRadiusBlocks": 1.5,
+        "retreatHpRatio": 0.0,
+        "breakWalls": true,
+        "reactionSeconds": 0.4,
+        "patrolIntervalSeconds": 1.5,
+        "fuseRangeBlocks": 1.6
       }
     }
   },

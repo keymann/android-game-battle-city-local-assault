@@ -49,7 +49,11 @@ class BattleSounds(
         when (special) {
             BalanceConfig.Special.PIERCING -> play(AudioDirector.Event.SPECIAL_PIERCING)
             BalanceConfig.Special.SHIELD -> play(AudioDirector.Event.SPECIAL_SHIELD)
-            BalanceConfig.Special.DASH -> play(AudioDirector.Event.SPECIAL_DASH)
+            BalanceConfig.Special.DASH,
+            BalanceConfig.Special.CHARGE,
+            -> play(AudioDirector.Event.SPECIAL_DASH)
+            // 도화선 타는 소리를 대신한다. 째깍 소리에 돌아보면 피할 틈이 있다.
+            BalanceConfig.Special.BOMB -> play(AudioDirector.Event.COUNTDOWN_TICK)
             BalanceConfig.Special.NONE -> return
         }
         vibrateIfMine(tank, AudioDirector.Haptic.SPECIAL)

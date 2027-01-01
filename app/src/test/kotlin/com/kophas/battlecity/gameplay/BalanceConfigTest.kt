@@ -99,7 +99,7 @@ class BalanceConfigTest {
 
     @Test
     fun `COM 은 같은 등급이어도 사람보다 느리다`() {
-        for (type in Tank.Type.entries) {
+        for (type in Tank.Type.PLAYABLE) {
             val player = balance.moveSpeedFor(Tank.Faction.PLAYER, type)
             val enemy = balance.moveSpeedFor(Tank.Faction.ENEMY, type)
             assertTrue("$type COM 이 사람보다 빠르다 (COM $enemy, 사람 $player)", enemy < player)
@@ -108,7 +108,7 @@ class BalanceConfigTest {
 
     @Test
     fun `COM 은 같은 등급이어도 사람보다 연사가 느리다`() {
-        for (type in Tank.Type.entries) {
+        for (type in Tank.Type.PLAYABLE) {
             val player = balance.fireCooldownFor(Tank.Faction.PLAYER, type)
             val enemy = balance.fireCooldownFor(Tank.Faction.ENEMY, type)
             assertTrue("$type COM 쿨타임이 사람보다 짧다 (COM $enemy, 사람 $player)", enemy > player)
@@ -125,7 +125,7 @@ class BalanceConfigTest {
     @Test
     fun `사람 탱크 이동에는 계수가 묻지 않는다`() {
         // 사람 이동은 등급값 그대로다. 손끝 감각이 바뀌면 조작을 다시 익혀야 한다.
-        for (type in Tank.Type.entries) {
+        for (type in Tank.Type.PLAYABLE) {
             val stats = balance.playerTanks.getValue(type)
             assertEquals(
                 balance.units.moveSpeedOf(stats.moveSpeedRank),
@@ -138,7 +138,7 @@ class BalanceConfigTest {
     @Test
     fun `사람 탱크는 등급값보다 연사가 빠르다`() {
         // 쿨타임 계수를 사람 쪽에도 두었다. 등급을 올리면 한 칸이 0.18초라 너무 크다.
-        for (type in Tank.Type.entries) {
+        for (type in Tank.Type.PLAYABLE) {
             val stats = balance.playerTanks.getValue(type)
             val raw = balance.units.fireCooldownOf(stats.fireRateRank)
             val actual = balance.fireCooldownFor(Tank.Faction.PLAYER, type)
@@ -252,8 +252,8 @@ class BalanceConfigTest {
     }
 
     @Test
-    fun `COM 출현 가중치가 3종 모두 정의돼 있다`() {
-        assertEquals(3, balance.enemyMix.size)
+    fun `COM 출현 가중치가 모든 타입에 정의돼 있다`() {
+        assertEquals(Tank.Type.entries.toSet(), balance.enemyMix.keys)
         assertTrue(balance.enemyMix.values.all { it > 0 })
     }
 

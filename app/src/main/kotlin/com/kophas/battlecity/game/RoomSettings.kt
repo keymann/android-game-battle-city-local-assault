@@ -1,5 +1,7 @@
 package com.kophas.battlecity.game
 
+import com.kophas.battlecity.map.MapLayout
+
 /**
  * 방을 열 때 정하는 규칙. (로비 설정 화면)
  *
@@ -12,6 +14,8 @@ package com.kophas.battlecity.game
  */
 data class RoomSettings(
     val mapSize: MapSize = MapSize.STANDARD,
+    /** 맵 종류. null 이면 판마다 seed 가 정한다. */
+    val mapLayout: MapLayout? = null,
     val randomSeed: Long = 0L,
     /** 아군 포탄에도 맞는가. 끄면 같은 편끼리는 통과한다. */
     val friendlyFire: Boolean = true,
@@ -40,14 +44,25 @@ data class RoomSettings(
         MapSize.LARGE -> playerCount + 1
     }.coerceIn(MIN_GRID_PLAYERS, MAX_GRID_PLAYERS)
 
+    /** 이번 판에 쓸 맵. 모두가 같은 seed 를 받으므로 자동이어도 같은 맵이 나온다. */
+    fun layoutFor(seed: Long, stageIndex: Int): MapLayout = mapLayout ?: MapLayout.roll(seed, stageIndex)
+
+    /** 패킷에 싣는 맵 번호. 0 이 자동이다. */
+    val mapLayoutCode: Int get() = mapLayout?.let { it.ordinal + 1 } ?: 0
+
+    /** 설정 화면에서 누를 때마다 다음 맵으로 넘긴다. 끝까지 가면 자동으로 돌아온다. */
+    fun nextLayout(): RoomSettings = copy(mapLayout = MapLayout.entries.getOrNull(mapLayoutCode))
+
     /** 패킷에 실려 온 방장 규칙을 입힌다. seed 는 방장만 알면 되므로 오지 않는다. */
     fun withHostRules(
         mapSize: Int,
+        mapLayout: Int,
         friendlyFire: Boolean,
         maxActiveEnemies: Int,
         baseProtection: Boolean,
     ): RoomSettings = copy(
         mapSize = MapSize.entries.getOrElse(mapSize) { MapSize.STANDARD },
+        mapLayout = MapLayout.entries.getOrNull(mapLayout - 1),
         friendlyFire = friendlyFire,
         maxActiveEnemies = maxActiveEnemies,
         baseProtection = baseProtection,

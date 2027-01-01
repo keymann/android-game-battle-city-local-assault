@@ -148,6 +148,12 @@ class GameWorld(
         tank.specialDuration = stats.specialDurationSeconds
         tank.shieldDamageReduction = stats.damageReduction
         tank.dashSpeedMultiplier = stats.speedMultiplier
+        tank.burstCount = stats.burstCount
+        tank.burstInterval = stats.burstIntervalSeconds
+        tank.shellSpeedScale = stats.shellSpeedScale
+        tank.specialWindup = stats.specialWindupSeconds
+        tank.specialPower = stats.specialPower
+        tank.specialRadiusCells = stats.specialRadiusCells
     }
 
     /**
@@ -256,6 +262,8 @@ class GameWorld(
             if (tank.spawnGuardRemaining > 0f) tank.spawnGuardRemaining -= deltaSeconds
             if (tank.fireCooldownRemaining > 0f) tank.fireCooldownRemaining -= deltaSeconds
             updateSpecial(tank, deltaSeconds)
+            // 도화선이 다 타서 방금 터졌을 수 있다.
+            if (!tank.alive) continue
             moveTank(tank, deltaSeconds)
         }
 
@@ -291,6 +299,8 @@ class GameWorld(
      */
     fun steer(tank: Tank, direction: Direction) {
         if (tank.direction == direction) return
+        // 돌격과 자폭은 물릴 수 없다. 방향을 보고 비킨 사람이 손해를 보면 안 된다.
+        if (tank.charging || tank.fused) return
         val turningPerpendicular = direction.isHorizontal != tank.direction.isHorizontal
         tank.direction = direction
         if (!turningPerpendicular) return
@@ -340,6 +350,7 @@ class GameWorld(
     private fun moveAxis(tank: Tank, deltaX: Float, deltaY: Float) {
         val targetX = clampX(tank.x + deltaX)
         val targetY = clampY(tank.y + deltaY)
+        if (tank.rushing) crash(tank, targetX, targetY)
 
         if (!blocked(tank, targetX, targetY)) {
             tank.x = targetX
@@ -373,6 +384,58 @@ class GameWorld(
         tank.slideY = 0f
     }
 
+    /**
+     * 돌격 중에 [x],[y] 로 나아가며 부딪히는 것을 처리한다.
+     *
+     * 벽돌은 부수고 계속 간다. 탱크나 부서지지 않는 것에 부딪히면 거기서 멈춘다.
+     */
+    private fun crash(tank: Tank, x: Float, y: Float) {
+        var halted = (x == tank.x && y == tank.y)
+
+        val right = map.toCellX(x + Tank.SIZE - CELL_EPSILON)
+        val bottom = map.toCellY(y + Tank.SIZE - CELL_EPSILON)
+        for (cy in map.toCellY(y)..bottom) {
+            for (cx in map.toCellX(x)..right) {
+                val type = map.typeAt(cx, cy)
+                if (type == TileType.BRICK) {
+                    val result = map.damageCell(cx, cy, piercing = false)
+                    spawnExplosion(
+                        Explosion.Kind.BRICK_BREAK,
+                        (cx + 0.5f) * Constants.CELL_PX,
+                        (cy + 0.5f) * Constants.CELL_PX,
+                        Constants.CELL_PX * 1.5f,
+                    )
+                    listener?.onBrickDestroyed(cx, cy)
+                    if (result == TileMap.DamageResult.EXPLODED) detonate(cx, cy)
+                } else if (type.blocksTank) {
+                    halted = true
+                }
+            }
+        }
+        for (other in tanks) {
+            if (other === tank || !other.alive) continue
+            if (x >= other.x + Tank.SIZE || x + Tank.SIZE <= other.x ||
+                y >= other.y + Tank.SIZE || y + Tank.SIZE <= other.y
+            ) {
+                continue
+            }
+            halted = true
+            if (other.faction != tank.faction) applyDamage(other, tank.specialPower, tank.id)
+        }
+        if (!halted) return
+
+        tank.specialActiveRemaining = 0f
+        tank.moving = false
+        spawnExplosion(
+            Explosion.Kind.STEEL_HIT,
+            tank.centerX + tank.direction.dx * Tank.SIZE * 0.5f,
+            tank.centerY + tank.direction.dy * Tank.SIZE * 0.5f,
+            Constants.BLOCK_PX,
+        )
+        listener?.onSteelHit(tank.centerX, tank.centerY)
+        listener?.onSpecialExpired(tank, tank.special)
+    }
+
     private fun blocked(tank: Tank, x: Float, y: Float): Boolean {
         if (map.blocksTank(x, y, Tank.SIZE, Tank.SIZE)) return true
         for (other in tanks) {
@@ -404,6 +467,8 @@ class GameWorld(
      *   - 공격형 **관통탄** : 강철을 부수고 탱크를 관통하는 포탄 한 발 (즉발)
      *   - 방어형 **방어막** : 지속 시간 동안 받는 피해 감소 (지속)
      *   - 스피드형 **대시** : 지속 시간 동안 이동속도 배수 (지속)
+     *   - 돌격형 **돌격** : 잠깐 멈췄다가 곧게 달려 들이받는다 (지속)
+     *   - 자폭형 **폭탄** : 지속 시간이 끝나면 터진다 (지속)
      *
      * 즉발형은 발사 쿨타임과 무관하게 나간다. 특수기 쿨타임이 따로 있기 때문이다.
      *
@@ -425,7 +490,10 @@ class GameWorld(
                 tank.damageReduction = tank.shieldDamageReduction
             }
 
-            BalanceConfig.Special.DASH -> {
+            BalanceConfig.Special.DASH,
+            BalanceConfig.Special.CHARGE,
+            BalanceConfig.Special.BOMB,
+            -> {
                 tank.specialActiveRemaining = tank.specialDuration
             }
 
@@ -442,12 +510,16 @@ class GameWorld(
         if (tank.specialActiveRemaining <= 0f) return
 
         tank.specialActiveRemaining -= deltaSeconds
+        // 조종간이 무엇을 누르고 있든 돌격은 달리고 도화선이 붙은 탱크는 선다.
+        if (tank.charging) tank.moving = tank.rushing
+        if (tank.fused) tank.moving = false
         if (tank.specialActiveRemaining > 0f) return
 
         // 지속 효과를 되돌린다. 대시는 effectiveMoveSpeed 가 알아서 원래대로 돌아간다.
         tank.specialActiveRemaining = 0f
         if (tank.special == BalanceConfig.Special.SHIELD) tank.damageReduction = 0f
         listener?.onSpecialExpired(tank, tank.special)
+        if (tank.special == BalanceConfig.Special.BOMB) destroyTank(tank, NOBODY)
     }
 
     // -----------------------------------------------------------------------
@@ -460,7 +532,13 @@ class GameWorld(
     fun fire(tank: Tank, power: Int = tank.attackPower, piercing: Boolean = false): Projectile? {
         if (!tank.canFire) return null
         val projectile = launchProjectile(tank, power, piercing) ?: return null
-        tank.fireCooldownRemaining = tank.fireCooldown
+        tank.burstFired++
+        if (tank.burstFired < tank.burstCount) {
+            tank.fireCooldownRemaining = tank.burstInterval
+        } else {
+            tank.burstFired = 0
+            tank.fireCooldownRemaining = tank.fireCooldown
+        }
         muzzleFlash(tank)
         listener?.onFired(tank)
         return projectile
@@ -479,7 +557,7 @@ class GameWorld(
             direction = tank.direction,
             owner = tank,
             speed = if (piercing) balance.units.piercingProjectileSpeed
-            else balance.units.projectileSpeed,
+            else balance.units.projectileSpeed * tank.shellSpeedScale,
             power = power,
             piercing = piercing,
         )
@@ -710,8 +788,50 @@ class GameWorld(
     fun destroyTank(tank: Tank, killerId: Int) {
         if (!tank.alive) return
         tank.alive = false
-        spawnExplosion(Explosion.Kind.TANK, tank.centerX, tank.centerY, Tank.SIZE * 1.6f)
+        spawnExplosion(Explosion.Kind.TANK, tank.centerX, tank.centerY, wreckSize(tank))
         listener?.onTankDestroyed(tank, killerId)
+        if (tank.special == BalanceConfig.Special.BOMB) blast(tank, killerId)
+    }
+
+    /** 부서질 때의 불꽃 크기. 자폭형은 휘말리는 폭만큼 커야 어디까지 위험한지 보인다. */
+    fun wreckSize(tank: Tank): Float =
+        if (tank.special == BalanceConfig.Special.BOMB) {
+            tank.specialRadiusCells * Constants.CELL_PX * 2.4f
+        } else {
+            Tank.SIZE * 1.6f
+        }
+
+    /**
+     * 자폭형이 터진다.
+     *
+     * 스스로 터지면 사람과 본진만 다친다. 누가 쏘아 터뜨렸으면 둘레의 COM 도 휘말리고
+     * 그 처치는 쏜 사람 몫이다. 멀리서 맞히면 이득이 되어야 먼저 노린다.
+     */
+    private fun blast(tank: Tank, killerId: Int) {
+        val killer = tankById(killerId)
+        val reach = tank.specialRadiusCells * Constants.CELL_PX + BLAST_SLACK_PX
+        val cellX = map.toCellX(tank.centerX)
+        val cellY = map.toCellY(tank.centerY)
+
+        for (chained in map.explode(cellX, cellY, tank.specialRadiusCells, hitsBase = false)) {
+            detonate(chained % map.cellsX, chained / map.cellsX)
+        }
+        listener?.onBrickDestroyed(cellX, cellY)
+
+        for (other in tanks) {
+            if (other === tank || !other.alive) continue
+            if (abs(other.centerX - tank.centerX) > reach || abs(other.centerY - tank.centerY) > reach) continue
+            if (killer == null && other.faction == tank.faction) continue
+            val credit = if (killer != null && killer.faction != other.faction) killerId else NOBODY
+            applyDamage(other, tank.specialPower, credit)
+        }
+
+        val (baseX, baseY) = baseCellCenter()
+        if (killer == null && abs(baseX - tank.centerX) <= reach && abs(baseY - tank.centerY) <= reach) {
+            val baseCellX = map.toCellX(baseX)
+            val baseCellY = map.toCellY(baseY)
+            showBaseHit(map.damageCell(baseCellX, baseCellY, piercing = false), baseCellX, baseCellY)
+        }
     }
 
     /** 폭발성 프롭의 연쇄 반응. 무한 재귀를 막기 위해 큐로 처리한다. */
@@ -791,6 +911,12 @@ class GameWorld(
         const val SPAWN_SEARCH_RADIUS = 3
         const val SLIDE_EPSILON = 1f
         const val MAX_CHAIN = 64
+
+        /** 누구의 처치도 아니다. */
+        const val NOBODY = -1
+
+        /** 폭발 반경 끝에 딱 걸친 탱크를 놓치지 않을 만큼의 여유. */
+        const val BLAST_SLACK_PX = 4f
 
         /** 폭발성 프롭의 공격력. 방어형도 두 방이면 터지도록 잡았다. */
         const val BLAST_ATTACK_POWER = 4

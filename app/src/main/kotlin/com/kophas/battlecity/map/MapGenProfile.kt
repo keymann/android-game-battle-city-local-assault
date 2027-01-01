@@ -94,6 +94,23 @@ class MapGenProfile(val root: JsonValue) {
 
     val biomeBiasRadius: Int = root["biomeBias"]?.get("radius")?.asInt ?: 2
 
+    /** 맵이 바닥 기조를 못박았으면 그 값. 없으면 seed 가 정한다. */
+    val biome: StageTheme.Biome? =
+        StageTheme.Biome.entries.firstOrNull { it.name == root["biome"]?.asString }
+
+    val groundTint: Int = root["groundTint"]?.asString?.removePrefix("#")?.toIntOrNull(16) ?: StageTheme.WHITE
+
+    /** `layouts` 에 적힌 것만 덮어쓴 규칙. 적지 않은 값은 공통 규칙을 그대로 따른다. */
+    fun forLayout(layout: MapLayout): MapGenProfile {
+        val patch = root["layouts"]?.get(layout.name) ?: return this
+        return MapGenProfile(merge(root, patch))
+    }
+
+    private fun merge(base: JsonValue?, patch: JsonValue): JsonValue {
+        if (base !is JsonValue.Obj || patch !is JsonValue.Obj) return patch
+        return JsonValue.Obj(base.fields + patch.fields.mapValues { (key, value) -> merge(base.fields[key], value) })
+    }
+
     companion object {
         const val DEFAULT_PATH = "manifest/mapgen.json"
         const val MIN_PLAYERS = 2

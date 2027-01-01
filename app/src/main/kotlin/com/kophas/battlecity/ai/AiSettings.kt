@@ -76,6 +76,9 @@ class AiSettings(root: JsonValue?) {
                 reactionSeconds = value["reactionSeconds"]?.asFloat ?: fallback.reactionSeconds,
                 patrolIntervalSeconds = value["patrolIntervalSeconds"]?.asFloat
                     ?: fallback.patrolIntervalSeconds,
+                keepDistanceBlocks = value["keepDistanceBlocks"]?.asFloat ?: fallback.keepDistanceBlocks,
+                chargeRangeBlocks = value["chargeRangeBlocks"]?.asFloat ?: fallback.chargeRangeBlocks,
+                fuseRangeBlocks = value["fuseRangeBlocks"]?.asFloat ?: fallback.fuseRangeBlocks,
             )
         }.toMap()
 

@@ -10,6 +10,7 @@ import com.kophas.battlecity.gameplay.MatchState
 import com.kophas.battlecity.gameplay.PlayerProfile
 import com.kophas.battlecity.gameplay.Tank
 import com.kophas.battlecity.map.MapGenProfile
+import com.kophas.battlecity.map.MapLayout
 import com.kophas.battlecity.map.StageData
 import com.kophas.battlecity.map.StageGenerator
 import com.kophas.battlecity.render.AssetManifest
@@ -27,6 +28,8 @@ data class MatchSetup(
     val maxActiveEnemies: Int = 0,
     /** 비면 로비 기본값(자리 번호 순)이다. */
     val playerTypes: List<Tank.Type> = emptyList(),
+    /** null 이면 앱의 AUTO 처럼 seed 가 정한다. */
+    val layout: MapLayout? = null,
     /** 끝나지 않는 판을 잘라 내는 상한(게임 초). */
     val timeCapSeconds: Int = 900,
 )
@@ -93,7 +96,7 @@ class MatchSimulator(private val balance: BalanceConfig) {
     }
 
     private inner class Run(val setup: MatchSetup) : GameWorld.Listener {
-        private val stage = stageOf(setup.seed, setup.playerCount)
+        private val stage = stageOf(setup.seed, setup.playerCount, setup.layout ?: MapLayout.roll(setup.seed, 0))
         private val match = MatchState(
             setup.playerCount,
             balance,
@@ -321,15 +324,15 @@ class MatchSimulator(private val balance: BalanceConfig) {
         private val generator =
             StageGenerator(AssetManifest.load(source), MapGenProfile.load(source))
 
-        private val stages = HashMap<Pair<Long, Int>, StageData>()
+        private val stages = HashMap<Triple<Long, Int, MapLayout>, StageData>()
 
         /**
          * 맵은 밸런스와 무관하므로 변형끼리 같이 쓴다. 혼자 하는 판은 앱처럼
          * 2인 격자를 쓴다 (RoomSettings.gridPlayerCount).
          */
-        private fun stageOf(seed: Long, playerCount: Int): StageData {
+        private fun stageOf(seed: Long, playerCount: Int, layout: MapLayout): StageData {
             val grid = playerCount.coerceIn(2, 4)
-            return stages.getOrPut(seed to grid) { generator.generate(seed, grid) }
+            return stages.getOrPut(Triple(seed, grid, layout)) { generator.generate(seed, grid, layout = layout) }
         }
 
         /** `rules.baseHits` 같은 경로의 값만 바꾼 사본. balance.json 은 건드리지 않는다. */

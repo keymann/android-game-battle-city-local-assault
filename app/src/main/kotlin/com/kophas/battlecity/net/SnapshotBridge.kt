@@ -229,7 +229,11 @@ object SnapshotBridge {
         Tank.Faction.entries[state.faction.coerceIn(0, 1)]
 
     private fun typeOf(state: Messages.TankState): Tank.Type =
-        Tank.Type.entries[state.type.coerceIn(0, Tank.Type.entries.lastIndex)]
+        if (factionOf(state) == Tank.Faction.PLAYER) {
+            Tank.Type.playable(state.type)
+        } else {
+            Tank.Type.entries[state.type.coerceIn(0, Tank.Type.entries.lastIndex)]
+        }
 
     /** COM 은 자리가 없다(-1). 그때는 COM 색을 쓰라는 뜻으로 -1 을 그대로 넘긴다. */
     private fun colorSlotOf(state: Messages.TankState, colorOf: (Int) -> Int): Int =

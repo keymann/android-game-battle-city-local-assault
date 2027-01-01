@@ -1,5 +1,6 @@
 package com.kophas.battlecity.game
 
+import com.kophas.battlecity.map.MapLayout
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,6 +28,26 @@ class RoomSettingsTest {
         // 두 명이 COMPACT 를 골라도 1인용 맵을 만들지 않는다. 그런 맵은 없다.
         assertEquals(2, RoomSettings(mapSize = RoomSettings.MapSize.COMPACT).gridPlayerCount(2))
         assertEquals(4, RoomSettings(mapSize = RoomSettings.MapSize.LARGE).gridPlayerCount(4))
+    }
+
+    @Test
+    fun `맵 종류는 누를 때마다 넘어가 모두 거치고 AUTO 로 돌아온다`() {
+        var room = RoomSettings()
+        val seen = (1..MapLayout.entries.size).map { room = room.nextLayout(); room.mapLayout }
+        assertEquals(MapLayout.entries.toList(), seen)
+        assertEquals(null, room.nextLayout().mapLayout)
+    }
+
+    @Test
+    fun `고른 맵은 패킷 번호를 거쳐도 그대로다`() {
+        for (layout in MapLayout.entries + null) {
+            val code = RoomSettings(mapLayout = layout).mapLayoutCode
+            val guest = RoomSettings().withHostRules(1, code, true, 0, true)
+            assertEquals(layout, guest.mapLayout)
+            // 자동이면 seed 가 같은 기기끼리 같은 맵을 고른다.
+            assertEquals(RoomSettings(mapLayout = layout).layoutFor(77L, 3), guest.layoutFor(77L, 3))
+        }
+        assertEquals("모르는 번호는 자동으로 본다", null, RoomSettings().withHostRules(1, 99, true, 0, true).mapLayout)
     }
 
     @Test

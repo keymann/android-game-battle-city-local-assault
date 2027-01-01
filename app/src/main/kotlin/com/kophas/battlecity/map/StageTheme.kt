@@ -15,17 +15,29 @@ data class StageTheme(
     val forestWeight: Float,
     val propPalette: List<String>,
     val mirrorX: Boolean,
+    val layout: MapLayout = MapLayout.FIELD,
+    /** 바닥에 곱하는 색. 0xRRGGBB 이고 흰색이면 그림 그대로다. */
+    val groundTint: Int = WHITE,
 ) {
     /** 바닥 기조. 이웃 지형이 없는 빈 땅에서 무엇을 깔지 정한다. */
     enum class Biome { GRASS, DIRT, MIXED }
 
     companion object {
-        fun roll(rng: Rng, propGroupIds: List<String>): StageTheme {
-            val biome = when (rng.nextInt(100)) {
+        const val WHITE = 0xFFFFFF
+
+        fun roll(
+            rng: Rng,
+            propGroupIds: List<String>,
+            layout: MapLayout,
+            profile: MapGenProfile,
+        ): StageTheme {
+            val rolled = when (rng.nextInt(100)) {
                 in 0..44 -> Biome.GRASS
                 in 45..79 -> Biome.DIRT
                 else -> Biome.MIXED
             }
+            // 난수는 늘 굴린다. 건너뛰면 그 뒤의 지형이 통째로 달라진다.
+            val biome = profile.biome ?: rolled
             // 해저드 비중을 셋으로 쪼갠다. 합이 1이 되도록 정규화한다.
             val w1 = rng.nextFloat(0.2f, 1f)
             val w2 = rng.nextFloat(0.2f, 1f)
@@ -43,6 +55,8 @@ data class StageTheme(
                 forestWeight = w3 / total,
                 propPalette = palette,
                 mirrorX = !rng.chance(0.2f),
+                layout = layout,
+                groundTint = profile.groundTint,
             )
         }
     }

@@ -47,7 +47,7 @@ class SettingsSplitTest {
     // --- 판 안에 들어가는가 ------------------------------------------------
 
     @Test
-    fun `게임 설정은 다섯 줄이 아래 단추와 겹치지 않는다`() {
+    fun `게임 설정은 여섯 줄이 아래 단추와 겹치지 않는다`() {
         for (layout in layoutsOf(GameSettingsScene.METRICS)) {
             assertTrue("줄이 아래 단추 위로 올라간다", layout.rowsFit())
         }

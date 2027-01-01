@@ -13,7 +13,34 @@ class Tank(val id: Int) {
 
     enum class Faction { PLAYER, ENEMY }
 
-    enum class Type { ATTACK, DEFENSE, SPEED }
+    /**
+     * 탱크 종류. 차례가 곧 패킷에 실리는 번호고 세 비트라 여덟까지 담긴다.
+     *
+     * 사람은 [PLAYABLE] 만 고른다. 나머지는 COM 전용이다.
+     */
+    enum class Type {
+        ATTACK, DEFENSE, SPEED,
+
+        /** 저격형. 멀리서 쏘고 다가오면 물러난다. */
+        SNIPER,
+
+        /** 연사형. 세 발을 몰아 쏘고 오래 쉰다. */
+        TWIN,
+
+        /** 돌격형. 줄이 맞으면 들이받는다. */
+        RAM,
+
+        /** 자폭형. 붙어서 터진다. */
+        BOMBER,
+        ;
+
+        companion object {
+            val PLAYABLE: List<Type> = listOf(ATTACK, DEFENSE, SPEED)
+
+            /** 패킷으로 온 번호. 사람 자리에 COM 전용 종류가 실려 오면 기본값으로 돌린다. */
+            fun playable(ordinal: Int): Type = PLAYABLE.getOrElse(ordinal) { ATTACK }
+        }
+    }
 
     var faction: Faction = Faction.PLAYER
     var type: Type = Type.ATTACK
@@ -51,6 +78,16 @@ class Tank(val id: Int) {
     var fireCooldown: Float = 0.45f
     var fireCooldownRemaining: Float = 0f
 
+    /** 한 번에 몰아 쏘는 발수와 그 사이 간격. 1 이면 한 발씩 쏜다. */
+    var burstCount: Int = 1
+    var burstInterval: Float = 0f
+
+    /** 이번 묶음에서 이미 쏜 발수. */
+    var burstFired: Int = 0
+
+    /** 포탄 속도에 곱하는 값. */
+    var shellSpeedScale: Float = 1f
+
     /** 지금까지 쏜 횟수. 참가자 화면이 이 값의 변화로 발사를 알아챈다. */
     var shotCount: Int = 0
 
@@ -81,6 +118,15 @@ class Tank(val id: Int) {
     /** 대시가 켜졌을 때 곱할 이동속도 배수. */
     var dashSpeedMultiplier: Float = 1f
 
+    /** 돌격 전에 멈춰 서는 시간. 보고 비킬 틈을 준다. */
+    var specialWindup: Float = 0f
+
+    /** 들이받거나 터질 때의 공격력. */
+    var specialPower: Int = 0
+
+    /** 터질 때 휘말리는 반경(셀). */
+    var specialRadiusCells: Int = 0
+
     /**
      * 받는 피해 감소율 0..1. 방어막이 켜져 있는 동안만 0보다 크다. (계획서 §6.2)
      */
@@ -104,9 +150,19 @@ class Tank(val id: Int) {
         get() = if (specialCooldown <= 0f) 1f
         else (1f - specialCooldownRemaining / specialCooldown).coerceIn(0f, 1f)
 
-    /** 대시 중에는 더 빨리 달린다. */
+    /** 돌격을 시작했다. 힘을 모으는 동안도 포함한다. 끝날 때까지 방향을 못 바꾼다. */
+    val charging: Boolean get() = specialActive && special == BalanceConfig.Special.CHARGE
+
+    /** 힘을 다 모으고 달려 나가는 중이다. */
+    val rushing: Boolean
+        get() = charging && specialActiveRemaining <= specialDuration - specialWindup
+
+    /** 도화선에 불이 붙었다. 곧 터진다. */
+    val fused: Boolean get() = specialActive && special == BalanceConfig.Special.BOMB
+
+    /** 대시와 돌격 중에는 더 빨리 달린다. */
     val effectiveMoveSpeed: Float
-        get() = if (specialActive && special == BalanceConfig.Special.DASH) {
+        get() = if (rushing || (specialActive && special == BalanceConfig.Special.DASH)) {
             moveSpeed * dashSpeedMultiplier
         } else {
             moveSpeed
@@ -123,6 +179,7 @@ class Tank(val id: Int) {
         alive = true
         hp = maxHp
         fireCooldownRemaining = 0f
+        burstFired = 0
         slideX = 0f
         slideY = 0f
         damageReduction = 0f

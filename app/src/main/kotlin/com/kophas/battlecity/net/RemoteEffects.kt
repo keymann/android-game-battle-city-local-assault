@@ -73,9 +73,11 @@ class RemoteEffects {
         for (gone in before.tanks) {
             if (SnapshotBridge.isSameTank(gone, now[gone.id], ticks)) continue
             val half = Tank.SIZE * 0.5f
-            world.spawnExplosion(Explosion.Kind.TANK, gone.x + half, gone.y + half, Tank.SIZE * 1.6f)
             // 세계의 탱크는 아직 앞 상태 그대로다. 소리 쪽이 누구였는지 물어볼 수 있다.
-            world.tankById(gone.id)?.let { world.listener?.onTankDestroyed(it, NOBODY) }
+            val wreck = world.tankById(gone.id)
+            val size = wreck?.let { world.wreckSize(it) } ?: (Tank.SIZE * 1.6f)
+            world.spawnExplosion(Explosion.Kind.TANK, gone.x + half, gone.y + half, size)
+            wreck?.let { world.listener?.onTankDestroyed(it, NOBODY) }
         }
 
         for (state in next.tanks) {

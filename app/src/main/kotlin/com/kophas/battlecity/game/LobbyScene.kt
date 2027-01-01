@@ -542,12 +542,13 @@ class LobbyScene(private val catalog: SpriteCatalog) {
         view.slots.getOrNull(view.localSlot)?.takeIf { it.connected }
 
     private fun typeOf(slot: Messages.LobbySlot?): Tank.Type =
-        Tank.Type.entries.getOrElse(slot?.tankType ?: 0) { Tank.Type.ATTACK }
+        Tank.Type.playable(slot?.tankType ?: 0)
 
     private fun typeLabel(type: Tank.Type): String = when (type) {
         Tank.Type.ATTACK -> "ATTACK"
         Tank.Type.DEFENSE -> "DEFEND"
         Tank.Type.SPEED -> "SPEED"
+        else -> type.name
     }
 
     /**

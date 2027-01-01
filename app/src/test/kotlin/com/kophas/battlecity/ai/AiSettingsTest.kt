@@ -23,13 +23,15 @@ class AiSettingsTest {
     }
 
     @Test
-    fun `세 타입 모두 성향이 정의돼 있다`() {
+    fun `모든 타입에 성향이 정의돼 있다`() {
         val labels = Tank.Type.entries.map { settings.profileOf(it).label }
         assertEquals(labels.toSet().size, labels.size)
         for (type in Tank.Type.entries) {
             val profile = settings.profileOf(type)
             assertTrue("$type 시야가 0 이다", profile.sightRangeBlocks > 0f)
-            assertTrue("$type 사거리가 0 이다", profile.fireRangeBlocks > 0f)
+            // 자폭형은 쏘지 않는 대신 터질 거리가 있다.
+            val reach = maxOf(profile.fireRangeBlocks, profile.fuseRangeBlocks)
+            assertTrue("$type 공격할 거리가 없다", reach > 0f)
         }
     }
 

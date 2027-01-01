@@ -101,6 +101,9 @@ class MatchState(
 
     val enemiesRemaining: Int get() = totalEnemies - enemiesDestroyed
 
+    /** 지금까지 나온 COM 의 비율. 0 에서 시작해 마지막 COM 이 나오면 1 이다. */
+    val spawnProgress: Float get() = 1f - enemiesPending.toFloat() / totalEnemies.coerceAtLeast(1)
+
     // -----------------------------------------------------------------------
     // 스폰 예약
     // -----------------------------------------------------------------------

@@ -19,7 +19,7 @@ data class PlayerProfile(
         /** 아무것도 고르지 않았을 때. P1 ~ P4 와 자리 순서대로의 색. */
         fun default(slot: Int): PlayerProfile = PlayerProfile(
             name = "P${slot + 1}",
-            type = Tank.Type.entries[slot % Tank.Type.entries.size],
+            type = Tank.Type.PLAYABLE[slot % Tank.Type.PLAYABLE.size],
             colorIndex = slot,
         )
 

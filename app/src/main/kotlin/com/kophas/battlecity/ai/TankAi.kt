@@ -153,6 +153,9 @@ class TankAi(
             return
         }
 
+        // 돌격하거나 터지기를 기다리는 동안에는 조종간이 듣지 않는다.
+        if (tank.charging || tank.fused) return
+
         decisionTimer -= deltaSeconds
         repathTimer -= deltaSeconds
         aimTimer -= deltaSeconds
@@ -181,7 +184,7 @@ class TankAi(
         val threat = nearestHostile(world, tank)
         targetTankId = threat?.id ?: -1
 
-        if (shouldRetreat(tank, threat)) {
+        if (shouldRetreat(tank, threat) || tooClose(tank, threat)) {
             // 위협의 반대쪽으로 방향을 잡는다. 경로를 그리지 않는 이유는, 도망은
             // 최단 경로가 아니라 "지금 당장 멀어지는 쪽" 이 맞기 때문이다.
             // 몰린 뒤에는 골라 둔 길을 지킨다. 다시 반대쪽으로 돌리면 막힌 벽을 또 민다.
@@ -324,6 +327,14 @@ class TankAi(
         return threat != null
     }
 
+    /** 멀리서 쏘는 성향이 상대에게 붙잡혔는가. */
+    private fun tooClose(tank: Tank, threat: Tank?): Boolean =
+        threat != null && profile.keepDistanceBlocks > 0f &&
+            gapTo(tank, threat.centerX, threat.centerY) < profile.keepDistanceBlocks * Constants.BLOCK_PX
+
+    private fun gapTo(tank: Tank, x: Float, y: Float): Float =
+        max(abs(tank.centerX - x), abs(tank.centerY - y))
+
     private fun withinBaseHold(world: GameWorld, tank: Tank): Boolean {
         val (baseX, baseY) = world.baseCellCenter()
         val hold = profile.holdRadiusBlocks * Constants.BLOCK_PX
@@ -399,7 +410,10 @@ class TankAi(
     ): Direction? {
         val dx = targetX - tank.centerX
         val dy = targetY - tank.centerY
-        val tolerance = settings.fireAlignTolerancePx
+        // 맞닿은 상대는 반 폭까지 어긋나도 맞는다. 포탄에도 폭이 있다. 빙판에서 미끄러져 어긋난 둘이 쏘지도
+        // 비키지도 않고 서로 밀기만 하는 일을 막는다.
+        val touching = !isBase && max(abs(dx), abs(dy)) <= Tank.SIZE * 1.1f
+        val tolerance = if (touching) Tank.SIZE * 0.5f + 1f else settings.fireAlignTolerancePx
 
         val direction = when {
             abs(dy) <= tolerance && abs(dx) <= rangePx && abs(dx) > 1f ->
@@ -483,9 +497,27 @@ class TankAi(
             BalanceConfig.Special.SHIELD -> tank.hpRatio <= SHIELD_HP_RATIO && targetTankId >= 0
             // 대시는 거리를 좁힐 때. 멈춰 서서 쓰면 의미가 없다.
             BalanceConfig.Special.DASH -> state == State.CHASE || state == State.AVOID
+            BalanceConfig.Special.CHARGE -> canCharge(world, tank)
+            BalanceConfig.Special.BOMB -> canIgnite(world, tank)
             BalanceConfig.Special.NONE -> false
         }
         if (worth) world.activateSpecial(tank)
+    }
+
+    /** 정면에 상대가 있을 때만 달린다. 몸을 돌리자마자 달리면 보고 비킬 수가 없다. */
+    private fun canCharge(world: GameWorld, tank: Tank): Boolean {
+        val threat = world.tanks.firstOrNull { it.id == targetTankId && it.alive } ?: return false
+        val range = profile.chargeRangeBlocks * Constants.BLOCK_PX
+        return lineOfFire(world, tank, threat.centerX, threat.centerY, range, isBase = false) == tank.direction
+    }
+
+    private fun canIgnite(world: GameWorld, tank: Tank): Boolean {
+        val range = profile.fuseRangeBlocks * Constants.BLOCK_PX
+        val threat = world.tanks.firstOrNull { it.id == targetTankId && it.alive }
+        if (threat != null && gapTo(tank, threat.centerX, threat.centerY) <= range) return true
+        if (!attacksBase || world.map.baseDestroyed) return false
+        val (baseX, baseY) = world.baseCellCenter()
+        return gapTo(tank, baseX, baseY) <= range
     }
 
     // -----------------------------------------------------------------------
@@ -592,7 +624,9 @@ class TankAi(
             baseX - Constants.BLOCK_PX * 0.5f,
             baseY - Constants.BLOCK_PX * 0.5f,
         )
-        val around = nav.freeNodesAround(center, BASE_APPROACH_RADIUS)
+        // 터질 탱크는 본진에 닿을 만큼 붙어야 한다.
+        val reach = if (profile.fuseRangeBlocks > 0f) BASE_TOUCH_RADIUS else BASE_APPROACH_RADIUS
+        val around = nav.freeNodesAround(center, reach)
         if (around.isEmpty()) return null
         // 오는 동안에는 가까운 칸이면 된다. 처음부터 줄을 맞추면 멀리서 쏘고 만다.
         if (nav.nodeAt(tank.x, tank.y) !in around) return around
@@ -696,5 +730,8 @@ class TankAi(
 
         /** 본진에서 이 반경 안의 설 수 있는 칸을 접근 목적지로 쓴다. */
         const val BASE_APPROACH_RADIUS = 4
+
+        /** 본진 방벽에 몸이 닿는 거리. */
+        const val BASE_TOUCH_RADIUS = 3
     }
 }
