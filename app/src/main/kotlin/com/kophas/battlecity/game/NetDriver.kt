@@ -98,7 +98,7 @@ class NetDriver(
     /** 탱크 종류를 넘긴다. 바꾸면 준비는 풀린다. 고르는 중에 판이 시작되면 곤란하다. */
     fun cycleTankType() {
         val slot = lobbySlot()
-        val next = ((slot?.tankType ?: myTankType) + 1) % Tank.Type.entries.size
+        val next = ((slot?.tankType ?: myTankType) + 1) % Tank.Type.PLAYABLE.size
         publish(false, next, slot?.colorIndex ?: myColorIndex, slot?.name ?: myName)
     }
 
@@ -191,6 +191,7 @@ class NetDriver(
                 gridHash = currentScene?.prepareStage(seed, stageIndex, players, roomSettings) ?: 0L,
                 startTick = 0,
                 mapSize = roomSettings.mapSize.ordinal,
+                mapLayout = roomSettings.mapLayoutCode,
                 friendlyFire = roomSettings.friendlyFire,
                 maxActiveEnemies = roomSettings.maxActiveEnemies,
                 baseProtection = roomSettings.baseProtection,
@@ -363,7 +364,7 @@ class NetDriver(
                 lastLobby = update
                 // 방 규칙은 방장 것이다. 받은 그대로 덮어쓴다.
                 roomSettings = roomSettings.withHostRules(
-                    update.mapSize, update.friendlyFire, update.maxActiveEnemies, update.baseProtection,
+                    update.mapSize, update.mapLayout, update.friendlyFire, update.maxActiveEnemies, update.baseProtection,
                 )
             }
 
@@ -418,7 +419,7 @@ class NetDriver(
      */
     private fun applyHostRules(start: Messages.Start) {
         roomSettings = roomSettings.withHostRules(
-            start.mapSize, start.friendlyFire, start.maxActiveEnemies, start.baseProtection,
+            start.mapSize, start.mapLayout, start.friendlyFire, start.maxActiveEnemies, start.baseProtection,
         )
     }
 
@@ -440,7 +441,7 @@ class NetDriver(
             val slot = slots.getOrNull(index) ?: return@map PlayerProfile.default(index)
             PlayerProfile(
                 name = PlayerProfile.sanitize(slot.name, slot.index),
-                type = Tank.Type.entries.getOrElse(slot.tankType) { Tank.Type.ATTACK },
+                type = Tank.Type.playable(slot.tankType),
                 colorIndex = slot.colorIndex,
             )
         }

@@ -119,7 +119,11 @@
     "enemy": {
       "ATTACK": { "prefix": "enemy_attack", "color": "#C8362C" },
       "DEFENSE": { "prefix": "enemy_defense", "color": "#4A6E90" },
-      "SPEED": { "prefix": "enemy_speed", "color": "#7E8A3A" }
+      "SPEED": { "prefix": "enemy_speed", "color": "#7E8A3A" },
+      "SNIPER": { "prefix": "enemy_sniper", "color": "#3FE0D0" },
+      "TWIN": { "prefix": "enemy_twin", "color": "#F0A030" },
+      "RAM": { "prefix": "enemy_ram", "color": "#E04848" },
+      "BOMBER": { "prefix": "enemy_bomber", "color": "#F2D23C" }
     },
     "slotMarker": {
       "sprite": "hud_heart_full",

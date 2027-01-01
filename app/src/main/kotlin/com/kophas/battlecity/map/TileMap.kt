@@ -271,9 +271,10 @@ class TileMap(val stage: StageData) {
     /**
      * 폭발성 프롭의 연쇄 폭발. 반경 안의 파괴 가능한 셀을 모두 날린다.
      *
+     * @param hitsBase 본진도 깎는가. 부르는 쪽이 본진을 따로 다루면 끈다.
      * @return 연쇄로 추가 폭발이 일어난 셀 목록 (재귀는 호출자가 처리한다)
      */
-    fun explode(cellX: Int, cellY: Int, radiusCells: Int): List<Int> {
+    fun explode(cellX: Int, cellY: Int, radiusCells: Int, hitsBase: Boolean = true): List<Int> {
         val chained = ArrayList<Int>()
         for (dy in -radiusCells..radiusCells) {
             for (dx in -radiusCells..radiusCells) {
@@ -287,7 +288,7 @@ class TileMap(val stage: StageData) {
                         setType(tx, ty, TileType.EMPTY)
                     }
                     // 본진은 폭발에도 상한다. 아군 폭발물이라도 마찬가지다. (계획서 §15)
-                    TileType.BASE -> hitBase()
+                    TileType.BASE -> if (hitsBase) hitBase()
                     else -> Unit
                 }
             }

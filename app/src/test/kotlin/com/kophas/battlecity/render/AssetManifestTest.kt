@@ -1,5 +1,6 @@
 package com.kophas.battlecity.render
 
+import com.kophas.battlecity.gameplay.Tank
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -113,7 +114,8 @@ class AssetManifestTest {
         assertEquals(listOf("up", "right", "down", "left"), directions)
 
         for (section in listOf("player", "enemy")) {
-            for (type in listOf("ATTACK", "DEFENSE", "SPEED")) {
+            val types = if (section == "player") Tank.Type.PLAYABLE else Tank.Type.entries
+            for (type in types.map { it.name }) {
                 val prefix = manifest.root["tanks"]?.get(section)?.get(type)?.get("prefix")?.asString
                 assertNotNull("$section.$type 접두사가 없다", prefix)
             }
@@ -125,10 +127,10 @@ class AssetManifestTest {
         val player = listOf("ATTACK", "DEFENSE", "SPEED").map {
             manifest.root["tanks"]?.get("player")?.get(it)?.get("prefix")?.asString
         }
-        val enemy = listOf("ATTACK", "DEFENSE", "SPEED").map {
+        val enemy = Tank.Type.entries.map { it.name }.map {
             manifest.root["tanks"]?.get("enemy")?.get(it)?.get("prefix")?.asString
         }
-        assertEquals("여섯 갈래가 모두 달라야 한다", 6, (player + enemy).distinct().size)
+        assertEquals("열 갈래가 모두 달라야 한다", 10, (player + enemy).distinct().size)
         assertTrue("적아 구분이 안 되면 게임이 성립하지 않는다", (player intersect enemy.toSet()).isEmpty())
     }
 

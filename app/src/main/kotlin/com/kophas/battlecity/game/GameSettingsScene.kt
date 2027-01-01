@@ -9,7 +9,7 @@ import kotlin.math.roundToInt
 /**
  * 게임 설정 화면. 방 규칙만 다룬다. (계획서 §44.2)
  *
- * 맵 크기 · 시드 · 아군 오사 · 본진 보호 · 동시 COM 수. 모두 **그 방의 모두에게**
+ * 맵 크기 · 맵 종류 · 시드 · 아군 오사 · 본진 보호 · 동시 COM 수. 모두 **그 방의 모두에게**
  * 같이 걸리고 판을 열 때 굳는다. 그래서 **로비에서 방장만** 이 화면을 연다
  * (→ [LobbyScene.settingsAllowed]). 참가자에게 읽기 전용으로 보여 주던 것을
  * 걷어냈다 — 고칠 수 없는 값을 보여 주면 왜 안 되는지부터 설명해야 한다.
@@ -17,7 +17,7 @@ import kotlin.math.roundToInt
  * 소리 크기는 여기 없다. 그것은 기기마다 다르고 방과 무관해서
  * [SoundSettingsScene] 으로 갈라 두었다.
  *
- * 방 규칙만 남으니 판 하나를 다섯 줄이 나눠 쓴다. 예전에는 두 칸으로 쪼개 반쪽에
+ * 방 규칙만 남으니 판 하나를 여섯 줄이 나눠 쓴다. 예전에는 두 칸으로 쪼개 반쪽에
  * 밀어 넣었는데, 이제는 줄마다 판 너비를 다 쓰므로 글자를 키우고 줄 간격을 벌렸다.
  */
 class GameSettingsScene(private val catalog: SpriteCatalog) {
@@ -95,6 +95,10 @@ class GameSettingsScene(private val catalog: SpriteCatalog) {
             room = RoomSettings(randomSeed = room.randomSeed)
             Action.None
         }
+        BTN_LAYOUT -> {
+            room = room.nextLayout()
+            Action.None
+        }
         BTN_DICE -> {
             room = room.copy(randomSeed = nextSeed(room.randomSeed))
             Action.None
@@ -134,6 +138,7 @@ class GameSettingsScene(private val catalog: SpriteCatalog) {
     private fun buttonAt(x: Float, y: Float): Int {
         for (i in 0 until 3) if (ui.hits(segmentRect(i), x, y)) return BTN_SIZE_FIRST + i
         return when {
+            ui.hits(layout.controlRect(ROW_LAYOUT), x, y) -> BTN_LAYOUT
             ui.hits(seedRect(), x, y) -> BTN_SEED
             ui.hits(diceRect(), x, y) -> BTN_DICE
             ui.hits(toggleRect(ROW_FRIENDLY), x, y) -> BTN_FRIENDLY
@@ -195,6 +200,7 @@ class GameSettingsScene(private val catalog: SpriteCatalog) {
         )
 
         drawMapSize(batch)
+        drawLayout(batch)
         drawSeed(batch)
 
         rowLabel(batch, "FRIENDLY FIRE", ROW_FRIENDLY)
@@ -224,6 +230,21 @@ class GameSettingsScene(private val catalog: SpriteCatalog) {
                 0.86f,
             )
         }
+    }
+
+    /** 누를 때마다 다음 맵으로 넘어간다. 여섯 가지를 나란히 두기에는 줄이 좁다. */
+    private fun drawLayout(batch: SpriteBatch) {
+        rowLabel(batch, "MAP TYPE", ROW_LAYOUT)
+        val rect = layout.controlRect(ROW_LAYOUT)
+        ui.bar(
+            batch,
+            catalog.settings.dropdown,
+            rect,
+            alpha = if (pressedButton == BTN_LAYOUT) PRESSED_ALPHA else 1f,
+        )
+        ui.label(
+            batch, room.mapLayout?.name ?: "AUTO", rect, layout.valueTextSize(), ScreenUi.WHITE, 0.5f, 0.8f,
+        )
     }
 
     private fun drawSeed(batch: SpriteBatch) {
@@ -356,32 +377,33 @@ class GameSettingsScene(private val catalog: SpriteCatalog) {
         }
 
         /**
-         * 다섯 줄이 판 하나를 나눠 쓴다.
+         * 여섯 줄이 판 하나를 나눠 쓴다.
          *
-         * 방 규칙만 남아 예전 두 칸 배치의 반쪽이 비었다. 칸을 없애고 줄마다 판
-         * 너비를 다 쓰게 하면서 줄 간격(1.5칸)과 글자를 함께 키웠다.
+         * 줄마다 판 너비를 다 쓴다. 맵 종류가 늘면서 판을 화면 끝까지 키우고 줄 간격을
+         * 조금 좁혔다.
          */
         val METRICS = SettingsLayout.Metrics(
-            panelTop = 0.05f,
+            panelTop = 0.035f,
             panelWidth = 0.80f,
-            panelUnits = 12.8f,
-            rowTop = 0.55f,
-            rowHeight = 1.5f,
+            panelUnits = 13.3f,
+            rowTop = 0.4f,
+            rowHeight = 1.32f,
             // 이름표 자리는 가장 긴 "BASE PROTECTION" 이 들어갈 만큼 남겨야 한다.
             controlWidth = 0.46f,
-            controlHeight = 1.2f,
+            controlHeight = 1.12f,
             // 가장 긴 값은 시드 칸의 "AUTO" 다. 그것이 들어갈 만큼 떼어 둔다.
             valueReserve = 2.6f,
             sliderThickness = 0.5f,
             valueSize = 0.64f,
-            rowCount = 5,
+            rowCount = 6,
         )
 
         private const val ROW_SIZE = 0
-        private const val ROW_SEED = 1
-        private const val ROW_FRIENDLY = 2
-        private const val ROW_PROTECT = 3
-        private const val ROW_ENEMIES = 4
+        private const val ROW_LAYOUT = 1
+        private const val ROW_SEED = 2
+        private const val ROW_FRIENDLY = 3
+        private const val ROW_PROTECT = 4
+        private const val ROW_ENEMIES = 5
 
         /** 글자 크기. 모두 한 칸 대비다. 판이 넓어진 만큼 예전보다 키웠다. */
         private const val LABEL_SIZE = 0.66f
@@ -402,6 +424,7 @@ class GameSettingsScene(private val catalog: SpriteCatalog) {
         private const val BTN_FRIENDLY = 104
         private const val BTN_PROTECT = 105
         private const val BTN_SEED = 106
+        private const val BTN_LAYOUT = 107
         private const val BTN_SIZE_FIRST = 0
 
         private const val PRESSED_ALPHA = 0.65f

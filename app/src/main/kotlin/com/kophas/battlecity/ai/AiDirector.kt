@@ -136,7 +136,7 @@ class AiDirector(
         val typeRng = Rng(rng.nextLong())
         val tank = world.spawnTank(
             faction = Tank.Faction.ENEMY,
-            type = rollEnemyType(typeRng),
+            type = rollEnemyType(typeRng, match.spawnProgress),
             colorSlot = -1,
             blockIndex = block,
             direction = Direction.DOWN,
@@ -183,10 +183,14 @@ class AiDirector(
         return true
     }
 
-    /** COM 타입은 balance.json 의 가중치로 뽑는다. (계획서 §8) */
-    private fun rollEnemyType(rng: Rng): Tank.Type {
-        val mix = balance.enemyMix
-        if (mix.isEmpty()) return Tank.Type.entries[rng.nextInt(Tank.Type.entries.size)]
+    /**
+     * COM 타입은 balance.json 의 가중치로 뽑는다. (계획서 §8)
+     *
+     * @param progress 지금까지 나온 COM 의 비율. 아직 때가 안 된 타입은 빼고 뽑는다.
+     */
+    private fun rollEnemyType(rng: Rng, progress: Float): Tank.Type {
+        val mix = balance.enemyMix.filterKeys { progress >= (balance.enemyUnlock[it] ?: 0f) }
+        if (mix.isEmpty()) return Tank.Type.PLAYABLE[rng.nextInt(Tank.Type.PLAYABLE.size)]
         val total = mix.values.sum()
         if (total <= 0) return mix.keys.first()
         var roll = rng.nextInt(total)

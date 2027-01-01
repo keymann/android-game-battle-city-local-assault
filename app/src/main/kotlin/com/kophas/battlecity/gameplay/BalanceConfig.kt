@@ -131,7 +131,15 @@ class BalanceConfig(val root: JsonValue) {
 
     // -----------------------------------------------------------------------
 
-    enum class Special { NONE, PIERCING, SHIELD, DASH }
+    enum class Special {
+        NONE, PIERCING, SHIELD, DASH,
+
+        /** 힘을 모았다가 곧게 달려 들이받는다. 벽돌은 뚫고 간다. */
+        CHARGE,
+
+        /** 도화선이 다 타면 스스로 터진다. 부서져도 터진다. */
+        BOMB,
+    }
 
     /** 계획서 §7 밸런스 표를 그대로 담는다. 등급값이라 단위가 없다. */
     data class TankStats(
@@ -146,8 +154,14 @@ class BalanceConfig(val root: JsonValue) {
         val specialDurationSeconds: Float,
         /** 방어형 방어막의 피해 감소율. */
         val damageReduction: Float,
-        /** 스피드형 대시의 속도 배수. */
+        /** 대시와 돌격의 속도 배수. */
         val speedMultiplier: Float,
+        val burstCount: Int = 1,
+        val burstIntervalSeconds: Float = 0f,
+        val shellSpeedScale: Float = 1f,
+        val specialWindupSeconds: Float = 0f,
+        val specialPower: Int = 0,
+        val specialRadiusCells: Int = 0,
     )
 
     val playerTanks: Map<Tank.Type, TankStats> = parseTanks(root["playerTanks"])
@@ -156,6 +170,7 @@ class BalanceConfig(val root: JsonValue) {
 
     fun statsFor(faction: Tank.Faction, type: Tank.Type): TankStats {
         val table = if (faction == Tank.Faction.PLAYER) playerTanks else enemyTanks
+        // 사람 표에는 COM 전용 타입이 없다. 그때는 첫 줄을 쓴다.
         return table[type] ?: table.values.first()
     }
 
@@ -190,6 +205,12 @@ class BalanceConfig(val root: JsonValue) {
                 specialDurationSeconds = value["specialDurationSeconds"]?.asFloat ?: 0f,
                 damageReduction = value["damageReduction"]?.asFloat ?: 0f,
                 speedMultiplier = value["speedMultiplier"]?.asFloat ?: 1f,
+                burstCount = (value["burstCount"]?.asInt ?: 1).coerceAtLeast(1),
+                burstIntervalSeconds = value["burstIntervalSeconds"]?.asFloat ?: 0f,
+                shellSpeedScale = value["shellSpeedScale"]?.asFloat ?: 1f,
+                specialWindupSeconds = value["specialWindupSeconds"]?.asFloat ?: 0f,
+                specialPower = value["specialPower"]?.asInt ?: 0,
+                specialRadiusCells = value["specialRadiusCells"]?.asInt ?: 0,
             )
         }.toMap()
 
@@ -201,6 +222,18 @@ class BalanceConfig(val root: JsonValue) {
             val type = runCatching { Tank.Type.valueOf(key) }.getOrNull() ?: return@mapNotNull null
             val weight = value.asInt ?: return@mapNotNull null
             type to weight
+        }.toMap()
+
+    /**
+     * COM 타입이 나오기 시작하는 때. 지금까지 나온 COM 의 비율(0~1)이고 없으면 처음부터다.
+     *
+     * 낯선 적이 한꺼번에 몰려나오면 무엇에 당했는지도 모른다. 하나씩 선보인다.
+     */
+    val enemyUnlock: Map<Tank.Type, Float> =
+        (root["enemyUnlock"]?.asObject ?: emptyMap()).mapNotNull { (key, value) ->
+            val type = runCatching { Tank.Type.valueOf(key) }.getOrNull() ?: return@mapNotNull null
+            val at = value.asFloat ?: return@mapNotNull null
+            type to at
         }.toMap()
 
     /** 동점 처리 우선순위. (계획서 §16.2) */

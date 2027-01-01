@@ -2,6 +2,7 @@
 """게임이 쓰는 아틀라스 한 장을 만든다.
 
     assets/sprites/{terrain,tanks,effects}   원본 판 + 이름표(JSON)
+    assets/sprites/monsters                  COM 전용 탱크 (tools/draw_monsters.py)
     assets/hud/components                    HUD 아이콘
     assets/lobby/components                  로비 아이콘
     assets/main_menu/components              메인 메뉴
@@ -29,6 +30,7 @@ sys.path.insert(0, "tools")
 import atlaslib as A  # noqa: E402
 
 OUT_DIR = "app/src/main/assets/atlas"
+MONSTERS = "assets/sprites/monsters"
 FONT_SHEET = "assets/font/font_sheet.png"
 FONT_LAYOUT = "assets/font/font_sheet.json"
 
@@ -145,6 +147,17 @@ def build_tanks(entries):
     for kind in ("attack", "defense", "speed"):
         A.lift_midtones([p for n, p in entries if n.startswith(f"enemy_{kind}_")],
                         ENEMY_TONE)
+
+
+def build_monsters(entries):
+    """COM 전용 탱크. 이미 캔버스 크기로 그려져 있어 그대로 넣는다.
+
+    눈과 무기의 색을 살려야 하므로 무채색으로 바꾸지 않는다. COM 색은 거의 흰색이라
+    곱해도 남는다.
+    """
+    for filename in sorted(os.listdir(MONSTERS)):
+        if filename.endswith(".png"):
+            entries.append((filename[:-4], os.path.join(MONSTERS, filename)))
 
 
 def build_effects(entries):
@@ -337,6 +350,7 @@ def main():
     entries = []
     build_terrain(entries)
     build_tanks(entries)
+    build_monsters(entries)
     build_effects(entries)
     build_icons(entries, "assets/hud/components", "hud_", HUD)
     build_icons(entries, "assets/lobby/components", "lobby_", LOBBY)

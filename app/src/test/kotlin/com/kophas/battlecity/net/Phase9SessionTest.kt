@@ -137,7 +137,7 @@ class Phase9SessionTest {
                 second = start
             }
         }
-        host.prepareMatch(Messages.Start(9L, 1, 0, 0L, 0, mapSize = 2, friendlyFire = false))
+        host.prepareMatch(Messages.Start(9L, 1, 0, 0L, 0, mapSize = 2, mapLayout = 3, friendlyFire = false))
         client.setReady(true, 0, 1, "GST")
         pump(client)
         assertTrue("다시 시작할 수 있어야 한다", host.requestStart())
@@ -242,13 +242,14 @@ class Phase9SessionTest {
         host.prepareMatch(
             Messages.Start(
                 seed = 0, stageIndex = 0, playerCount = 0, gridHash = 0, startTick = 0,
-                mapSize = 0, friendlyFire = false, maxActiveEnemies = 9, baseProtection = false,
+                mapSize = 0, mapLayout = 4, friendlyFire = false, maxActiveEnemies = 9, baseProtection = false,
             ),
         )
         pump(client, times = 8, stepMs = 300)
 
         assertNotNull("로비 현황이 오지 않았다", latest)
         assertEquals(0, latest!!.mapSize)
+        assertEquals(4, latest!!.mapLayout)
         assertFalse(latest!!.friendlyFire)
         assertEquals(9, latest!!.maxActiveEnemies)
         assertFalse(latest!!.baseProtection)
@@ -272,6 +273,7 @@ class Phase9SessionTest {
                 gridHash = 0L,
                 startTick = 0,
                 mapSize = 2,
+                mapLayout = 5,
                 friendlyFire = false,
                 maxActiveEnemies = 11,
                 baseProtection = false,
@@ -285,6 +287,7 @@ class Phase9SessionTest {
 
         assertNotNull("START 가 오지 않았다", received)
         assertEquals(2, received!!.mapSize)
+        assertEquals(5, received!!.mapLayout)
         assertFalse(received!!.friendlyFire)
         assertEquals(11, received!!.maxActiveEnemies)
         assertFalse(received!!.baseProtection)

@@ -80,7 +80,9 @@ class SpriteCatalog(private val assets: GameAssets) {
     private val tankArt: Map<Pair<Tank.Faction, Tank.Type>, Array<TextureRegion>> =
         Tank.Faction.entries.flatMap { faction ->
             val section = if (faction == Tank.Faction.PLAYER) "player" else "enemy"
-            Tank.Type.entries.map { type ->
+            // 사람은 고를 수 있는 종류만 그림이 있다.
+            val types = if (faction == Tank.Faction.PLAYER) Tank.Type.PLAYABLE else Tank.Type.entries
+            types.map { type ->
                 val prefix = node("tanks", section, type.name, "prefix")?.asString
                     ?: "${section}_${type.name.lowercase()}"
                 (faction to type) to Array(Direction.VALUES.size) { i ->

@@ -113,6 +113,7 @@ class HostSession(
 
     private fun rulesChanged(before: Messages.Start, after: Messages.Start): Boolean =
         before.mapSize != after.mapSize ||
+            before.mapLayout != after.mapLayout ||
             before.friendlyFire != after.friendlyFire ||
             before.maxActiveEnemies != after.maxActiveEnemies ||
             before.baseProtection != after.baseProtection
@@ -337,6 +338,7 @@ class HostSession(
         // 방 규칙으로 오해하지 않도록.
         val update = lobby.snapshot().copy(
             mapSize = pendingStart.mapSize,
+            mapLayout = pendingStart.mapLayout,
             friendlyFire = pendingStart.friendlyFire,
             maxActiveEnemies = pendingStart.maxActiveEnemies,
             baseProtection = pendingStart.baseProtection,

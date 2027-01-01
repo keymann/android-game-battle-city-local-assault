@@ -23,6 +23,7 @@
 - `sprites/`
   - `terrain/`: 지형·본진·환경 오브젝트 48종. 반복 배치용 variation과 본진 8상태 포함
   - `tanks/`: 플레이어 3종 및 COM 3종 × 상·우·하·좌, 총 24종
+  - `monsters/`: COM 전용 4종(저격·연사·돌격·자폭) × 4방향, 총 16종. `tools/draw_monsters.py` 가 그립니다.
   - `effects/`: 일반탄·관통탄·충돌·폭발·방어막·대시·스폰·경고 효과 32종
   - 각 폴더의 `components/`는 개별 128×128 RGBA PNG, `components_atlas_128.png`는 고정 셀 아틀라스, `components_atlas.json`은 인덱스/좌표 매핑입니다.
 - `audio/`

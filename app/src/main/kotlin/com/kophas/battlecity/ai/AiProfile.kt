@@ -29,6 +29,12 @@ data class AiProfile(
     val reactionSeconds: Float,
     /** 배회 중 방향을 다시 고르는 간격(초). */
     val patrolIntervalSeconds: Float,
+    /** 상대가 이보다 가까우면 물러난다. 0 이면 거리를 재지 않는다. */
+    val keepDistanceBlocks: Float = 0f,
+    /** 줄이 맞고 이 거리 안이면 돌격한다. */
+    val chargeRangeBlocks: Float = 0f,
+    /** 상대나 본진이 이 거리 안이면 도화선에 불을 붙인다. */
+    val fuseRangeBlocks: Float = 0f,
 ) {
     companion object {
         /** balance.json 에 항목이 없을 때 쓰는 무난한 값. */
@@ -43,6 +49,22 @@ data class AiProfile(
 
             Tank.Type.SPEED -> AiProfile(
                 "스피드형", 12f, 6f, 0.10f, 2.0f, 0.35f, false, 0.45f, 1.5f,
+            )
+
+            Tank.Type.SNIPER -> AiProfile(
+                "저격형", 16f, 14f, 0.10f, 2.5f, 0f, false, 0.80f, 2.5f, keepDistanceBlocks = 4f,
+            )
+
+            Tank.Type.TWIN -> AiProfile(
+                "연사형", 9f, 7f, 0.20f, 2.5f, 0f, true, 0.40f, 2.0f,
+            )
+
+            Tank.Type.RAM -> AiProfile(
+                "돌격형", 10f, 5f, 0.10f, 2.5f, 0f, true, 0.40f, 2.0f, chargeRangeBlocks = 5f,
+            )
+
+            Tank.Type.BOMBER -> AiProfile(
+                "자폭형", 12f, 0f, 0.40f, 1.5f, 0f, true, 0.40f, 1.5f, fuseRangeBlocks = 1.4f,
             )
         }
     }

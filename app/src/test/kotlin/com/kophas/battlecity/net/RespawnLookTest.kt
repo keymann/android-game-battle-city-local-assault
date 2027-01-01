@@ -114,6 +114,27 @@ class RespawnLookTest {
     }
 
     @Test
+    fun `참가자 화면에도 돌격과 도화선의 예고가 보인다`() {
+        val host = world()
+        val client = world()
+        for ((block, type) in listOf(2 to Tank.Type.RAM, 6 to Tank.Type.BOMBER)) {
+            val tank = host.spawnTank(Tank.Faction.ENEMY, type, -1, block, Direction.DOWN, -1)!!
+            tank.spawnGuardRemaining = 0f
+            host.activateSpecial(tank)
+        }
+
+        sync(host, client)
+
+        val ram = client.tanks.first { it.type == Tank.Type.RAM }
+        val bomber = client.tanks.first { it.type == Tank.Type.BOMBER }
+        assertEquals(true, ram.charging)
+        assertEquals(true, bomber.fused)
+        // 불꽃 크기가 위험한 범위를 알린다. 방장과 달라지면 참가자가 속는다.
+        val hostBomber = host.tanks.first { it.type == Tank.Type.BOMBER }
+        assertEquals(host.wreckSize(hostBomber), client.wreckSize(bomber), 0.01f)
+    }
+
+    @Test
     fun `부서진 뒤 다시 나와도 같은 모습이다`() {
         val host = world()
         val client = world()

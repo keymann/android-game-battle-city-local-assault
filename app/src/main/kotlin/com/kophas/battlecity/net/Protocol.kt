@@ -29,8 +29,9 @@ object Protocol {
      * 3: 스냅샷에 본진 남은 발수와 탱크가 고른 색을 싣는다.
      * 4: 스냅샷에 특수기 충전량 · 끝난 까닭 · 승자 · 쏜 횟수를 싣는다. START 의 시작 틱이 뜻을
      *    갖고 참가한 자리가 실린다. HEARTBEAT 에 결과 화면에 있는지를 싣는다.
+     * 5: LOBBY 와 START 에 맵 종류를 싣는다. 탱크 종류에 COM 전용 넷이 늘었다.
      */
-    const val VERSION: Int = 4
+    const val VERSION: Int = 5
 
     /** 호스트가 여는 포트. */
     const val PORT: Int = 47654

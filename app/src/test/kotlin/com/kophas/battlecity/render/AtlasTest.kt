@@ -1,5 +1,6 @@
 package com.kophas.battlecity.render
 
+import com.kophas.battlecity.gameplay.Tank
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -54,7 +55,7 @@ class AtlasTest {
         assertEquals("본진 8상태", 8, names.count { it.startsWith("base_") && it != "base_warning_pulse" })
 
         assertEquals("플레이어 3종 x 4방향", 12, count("player_"))
-        assertEquals("COM 3종 x 4방향", 12, count("enemy_"))
+        assertEquals("COM 7종 x 4방향", 28, count("enemy_"))
 
         assertEquals("포탄 2종 x 4방향", 8, count("shell_"))
         assertEquals("총구 화염 4방향", 4, count("muzzle_flash_"))
@@ -73,7 +74,8 @@ class AtlasTest {
         // 방향별 그림이 있어야 런타임 회전이 필요 없다. 하나라도 빠지면 그 방향에서 터진다.
         val atlas = atlas()
         for (faction in listOf("player", "enemy")) {
-            for (type in listOf("attack", "defense", "speed")) {
+            val types = if (faction == "player") Tank.Type.PLAYABLE else Tank.Type.entries
+            for (type in types.map { it.name.lowercase() }) {
                 for (direction in listOf("up", "right", "down", "left")) {
                     val name = "${faction}_${type}_$direction"
                     assertTrue("$name 이 없다", atlas.contains(name))
@@ -193,7 +195,7 @@ class AtlasTest {
 
         // 방향이 붙는 것들은 조합해서 확인한다.
         for (section in listOf("player", "enemy")) {
-            for (type in listOf("ATTACK", "DEFENSE", "SPEED")) {
+            for (type in Tank.Type.entries.map { it.name }) {
                 val prefix = manifest.root["tanks"]?.get(section)?.get(type)?.get("prefix")?.asString
                 if (prefix != null) names += directions.map { "${prefix}_$it" }
             }

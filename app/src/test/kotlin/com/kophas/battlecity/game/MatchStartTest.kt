@@ -1,6 +1,7 @@
 package com.kophas.battlecity.game
 
 import com.kophas.battlecity.map.MapGenProfile
+import com.kophas.battlecity.map.MapLayout
 import com.kophas.battlecity.net.LoopbackNetwork
 import com.kophas.battlecity.net.Messages
 import com.kophas.battlecity.net.PacketWriter
@@ -135,6 +136,20 @@ class MatchStartTest {
         run(countdown + 5)
         assertSameMap(client)
         assertNotEquals(standard, host.scene.logicalWidth, 1f)
+    }
+
+    @Test
+    fun `방장이 고른 맵 종류가 모두에게 먹는다`() {
+        val client = join()
+        host.driver.roomSettings = RoomSettings(mapLayout = MapLayout.GLACIER)
+        run(5)
+        // 규칙이 바뀌면 준비가 풀린다.
+        client.driver.toggleReady()
+        run(5)
+        assertTrue(host.driver.startMatch(host.scene))
+        run(countdown + 5)
+        assertSameMap(client)
+        assertEquals(MapLayout.GLACIER, client.driver.roomSettings.mapLayout)
     }
 
     @Test

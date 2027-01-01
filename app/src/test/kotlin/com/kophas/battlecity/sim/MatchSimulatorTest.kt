@@ -49,7 +49,7 @@ class MatchSimulatorTest {
 
     @Test
     fun `다시 나온 탱크가 다른 탱크에 겹치지 않는다`() {
-        val types = Tank.Type.entries
+        val types = Tank.Type.PLAYABLE
         val setup = MatchSetup(seed = 49L, playerCount = 4, playerTypes = List(4) { types[(49 + it) % 3] })
         assertEquals(0, simulator.run(setup).overlappedRespawns)
     }

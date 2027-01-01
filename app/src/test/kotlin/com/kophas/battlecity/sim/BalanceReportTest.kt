@@ -2,6 +2,7 @@ package com.kophas.battlecity.sim
 
 import com.kophas.battlecity.gameplay.MatchState
 import com.kophas.battlecity.gameplay.Tank
+import com.kophas.battlecity.map.MapLayout
 import java.io.File
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -56,7 +57,7 @@ class BalanceReportTest {
                         MatchSetup(
                             seed = seed.toLong(),
                             playerCount = count,
-                            playerTypes = List(count) { Tank.Type.entries[(seed + it) % 3] },
+                            playerTypes = List(count) { Tank.Type.PLAYABLE[(seed + it) % 3] },
                         ),
                     )
                 }
@@ -99,6 +100,23 @@ class BalanceReportTest {
                             "first=${it.value.firstOverlapAtSeconds}s held=${it.value.longestOverlapSeconds}s",
                     )
                 }
+            }
+            out.appendLine("map (2P)   win%  base%  elim%  cap%  dur_s(med)  kill%  livesLost")
+            for (layout in MapLayout.entries) {
+                val results = (1..seeds / 2).map { simulator.run(MatchSetup(it.toLong(), 2, layout = layout)) }
+                fun percent(match: (MatchResult) -> Boolean) = 100.0 * results.count(match) / results.size
+                out.appendLine(
+                    "%-9s %5.0f %6.0f %6.0f %5.0f %11.0f %6.0f %10.1f".format(
+                        layout,
+                        percent { it.victory },
+                        percent { it.endReason == MatchState.EndReason.BASE_DESTROYED },
+                        percent { it.endReason == MatchState.EndReason.ALL_PLAYERS_ELIMINATED },
+                        percent { it.timedOut },
+                        median(results.map { it.durationSeconds }),
+                        100.0 * results.sumOf { it.enemiesDestroyed } / results.sumOf { it.totalEnemies },
+                        results.sumOf { it.livesLost }.toDouble() / results.size,
+                    ),
+                )
             }
             out.appendLine("player type  games  kills  deaths  kills/game  deaths/game  K/D")
             players.toSortedMap().forEach { (type, t) ->

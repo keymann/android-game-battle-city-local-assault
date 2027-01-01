@@ -16,7 +16,7 @@ import kotlin.math.min
  * ```
  * 1 예약     본진 / 플레이어 스폰 / 적 스폰과 그 주변
  * 2 경로     본진 -> 중앙 -> 각 적 스폰. 폭 2. 되돌아오는 순환로까지
- * 3 지형     물 -> 강철 -> 벽돌 -> 숲 -> 얼음 순으로 군집 배치
+ * 3 지형     맵 모양을 찍고 물 -> 강철 -> 벽돌 -> 숲 -> 얼음 순으로 군집 배치
  * 4 소품     모래주머니 / 상자 / 드럼통 / 바위
  * 5 검증     연결성 / 본진 출구 / 공정성 -> 점수
  * 6 수선     실패하면 고치고 다시 검증. 8번 넘으면 seed 를 버린다
@@ -38,15 +38,23 @@ class StageGenerator(
     private val profile: MapGenProfile,
 ) {
 
-    fun generate(seed: Long, playerCount: Int, stageIndex: Int = 0): StageData {
+    /** 맵마다 밀도와 바닥색이 달라진 규칙. 판마다 다시 합치지 않게 미리 만들어 둔다. */
+    private val profiles = MapLayout.entries.associateWith { profile.forLayout(it) }
+
+    fun generate(
+        seed: Long,
+        playerCount: Int,
+        stageIndex: Int = 0,
+        layout: MapLayout = MapLayout.FIELD,
+    ): StageData {
         var currentSeed = seed
         repeat(MAX_SEEDS) {
-            val attempt = build(currentSeed, playerCount, stageIndex)
+            val attempt = build(currentSeed, playerCount, stageIndex, layout)
             if (attempt != null) return attempt
             currentSeed = Rng.advanceSeed(currentSeed)
         }
         // 여기까지 오면 규칙이 서로 모순이다. 마지막은 검증을 건너뛰고라도 돌려준다.
-        return build(currentSeed, playerCount, stageIndex, force = true)!!
+        return build(currentSeed, playerCount, stageIndex, layout, force = true)!!
     }
 
     fun blocksXFor(playerCount: Int): Int = profile.presetFor(playerCount).blocksX
@@ -59,11 +67,13 @@ class StageGenerator(
         seed: Long,
         playerCount: Int,
         stageIndex: Int,
+        layout: MapLayout,
         force: Boolean = false,
     ): StageData? {
+        val profile = profiles.getValue(layout)
         val preset = profile.presetFor(playerCount)
         val rng = Rng(seed + stageIndex * STAGE_SALT)
-        val theme = StageTheme.roll(rng, manifest.propGroupIds)
+        val theme = StageTheme.roll(rng, manifest.propGroupIds, layout, profile)
         val builder = Builder(manifest, profile, rng, preset.blocksX, preset.blocksY)
 
         builder.reserve(playerCount)
@@ -285,15 +295,38 @@ class StageGenerator(
         // -------------------------------------------------------------------
 
         fun placeTerrain(theme: StageTheme) {
+            LayoutStamps.draw(theme.layout, canvas, rng)
             // 영구 지형부터. 나중에 놓으면 이미 벽돌이 차지해 자리가 없다.
-            growAll("water", target(theme.waterWeight, "water")) { i -> obstacle[i] = WATER }
-            growAll("steel", target(0.5f, "permanentObstacle")) { i -> obstacle[i] = STEEL }
-            growAll("brick", target(theme.structureDensity, "brick")) { i -> obstacle[i] = BRICK }
-            growAll("forest", target(theme.forestWeight, "cover")) { i -> cover[i] = FOREST }
-            growAll("ice", target(theme.iceWeight, "ice")) { i -> ground[i] = GROUND_ICE }
+            growAll("water", target(theme.waterWeight, "water") - count("water")) { i -> obstacle[i] = WATER }
+            growAll("steel", target(0.5f, "permanentObstacle") - count("permanentObstacle")) { i -> obstacle[i] = STEEL }
+            growAll("brick", target(theme.structureDensity, "brick") - count("brick")) { i -> obstacle[i] = BRICK }
+            growAll("forest", target(theme.forestWeight, "cover") - count("cover")) { i -> cover[i] = FOREST }
+            growAll("ice", target(theme.iceWeight, "ice") - count("ice")) { i -> ground[i] = GROUND_ICE }
 
             if (theme.mirrorX) mirrorLeftToRight()
             enforceDensities()
+        }
+
+        /** 이미 찍힌 칸 수. 모양을 먼저 찍은 맵은 그만큼 덜 키운다. */
+        private fun count(key: String): Int = countOf(DENSITY_SPECS.first { it.key == key })
+
+        private val canvas = object : LayoutStamps.Canvas {
+            override val blocksX get() = this@Builder.blocksX
+            override val blocksY get() = this@Builder.blocksY
+            override fun water(bx: Int, by: Int) = put(bx, by) { obstacle[it] = WATER }
+            override fun steel(bx: Int, by: Int) = put(bx, by) { obstacle[it] = STEEL }
+            override fun brick(bx: Int, by: Int) = put(bx, by) { obstacle[it] = BRICK }
+            override fun forest(bx: Int, by: Int) = put(bx, by) { cover[it] = FOREST }
+
+            override fun ice(bx: Int, by: Int) {
+                if (!inBounds(bx, by)) return
+                val i = index(bx, by)
+                if (logic[i] == RESERVED_PATH || isFree(i)) ground[i] = GROUND_ICE
+            }
+
+            private inline fun put(bx: Int, by: Int, apply: (Int) -> Unit) {
+                if (inBounds(bx, by) && isFree(index(bx, by))) apply(index(bx, by))
+            }
         }
 
         /**
@@ -1109,7 +1142,7 @@ class StageGenerator(
     }
 
     companion object {
-        const val GENERATOR_VERSION = 2
+        const val GENERATOR_VERSION = 3
 
         const val MIN_PLAYERS = MapGenProfile.MIN_PLAYERS
         const val MAX_PLAYERS = MapGenProfile.MAX_PLAYERS

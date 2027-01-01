@@ -86,6 +86,8 @@ object Messages {
         val slots: List<LobbySlot>,
         val countdownTicks: Int,
         val mapSize: Int = 1,
+        /** 맵 종류. 0 이면 seed 가 정하고 아니면 MapLayout 차례 + 1 이다. */
+        val mapLayout: Int = 0,
         val friendlyFire: Boolean = true,
         val maxActiveEnemies: Int = 0,
         val baseProtection: Boolean = true,
@@ -95,6 +97,7 @@ object Messages {
         Protocol.header(writer, Protocol.Type.LOBBY)
             .short(value.countdownTicks)
             .byte(value.mapSize)
+            .byte(value.mapLayout)
             .byte(value.maxActiveEnemies)
             .byte(flags(value.friendlyFire, value.baseProtection, false))
             .byte(value.slots.size)
@@ -111,6 +114,7 @@ object Messages {
     fun readLobby(reader: PacketReader): LobbyUpdate {
         val countdown = reader.short()
         val mapSize = reader.byte()
+        val mapLayout = reader.byte()
         val maxActive = reader.byte()
         val ruleFlags = reader.byte()
         val count = reader.byte()
@@ -136,6 +140,7 @@ object Messages {
             slots = slots,
             countdownTicks = countdown,
             mapSize = mapSize,
+            mapLayout = mapLayout,
             friendlyFire = ruleFlags and 1 != 0,
             maxActiveEnemies = maxActive,
             baseProtection = ruleFlags and 2 != 0,
@@ -184,6 +189,8 @@ object Messages {
         val startTick: Long,
         /** 방장이 정한 규칙. 판정에 영향을 주므로 함께 보낸다. */
         val mapSize: Int = 1,
+        /** 맵 종류. 0 이면 seed 가 정하고 아니면 MapLayout 차례 + 1 이다. */
+        val mapLayout: Int = 0,
         val friendlyFire: Boolean = true,
         val maxActiveEnemies: Int = 0,
         val baseProtection: Boolean = true,
@@ -204,6 +211,7 @@ object Messages {
             .long(value.gridHash)
             .long(value.startTick)
             .byte(value.mapSize)
+            .byte(value.mapLayout)
             .byte(value.maxActiveEnemies)
             .byte(flags(value.friendlyFire, value.baseProtection, false))
             .byte(value.seats)
@@ -215,6 +223,7 @@ object Messages {
         val gridHash = reader.long()
         val startTick = reader.long()
         val mapSize = reader.byte()
+        val mapLayout = reader.byte()
         val maxActive = reader.byte()
         val rules = reader.byte()
         val seats = reader.byte()
@@ -230,6 +239,7 @@ object Messages {
             gridHash = gridHash,
             startTick = startTick,
             mapSize = mapSize,
+            mapLayout = mapLayout,
             friendlyFire = rules and 1 != 0,
             maxActiveEnemies = maxActive,
             baseProtection = rules and 2 != 0,

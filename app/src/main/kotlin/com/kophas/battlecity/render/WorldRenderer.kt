@@ -54,6 +54,7 @@ class WorldRenderer(
 
     private fun drawGround(stage: StageData, batch: SpriteBatch, viewport: Viewport) {
         val size = viewport.worldToScreenLength(Constants.BLOCK_PX)
+        val tint = stage.theme.groundTint
         for (by in 0 until stage.blocksY) {
             for (bx in 0 until stage.blocksX) {
                 val index = stage.ground[by * stage.blocksX + bx].toInt()
@@ -64,6 +65,9 @@ class WorldRenderer(
                     width = size,
                     height = size,
                     layer = Constants.Layer.GROUND,
+                    red = red(tint),
+                    green = green(tint),
+                    blue = blue(tint),
                 )
             }
         }
@@ -336,12 +340,16 @@ class WorldRenderer(
             val centerX = viewport.worldToScreenX(tank.centerX)
             val centerY = viewport.worldToScreenY(tank.centerY)
 
-            if (!reducedEffects && tank.specialActive && tank.special == BalanceConfig.Special.DASH) {
+            // 돌격의 연기는 연출이 아니라 예고다. 저사양에서도 그린다.
+            val dashing = tank.specialActive && tank.special == BalanceConfig.Special.DASH
+            if (tank.charging || (dashing && !reducedEffects)) {
                 drawDashTrail(batch, tank, centerX, centerY, spriteSize, timeSeconds)
             }
 
             // 탱크 그림은 무채색이다. 고른 색을 여기서 곱한다. COM 은 단일 색이다.
-            val color = catalog.palette.colorOf(tank.colorSlot)
+            // 들이받거나 터지기 직전에는 붉게 깜빡인다. 비킬 틈을 눈으로 알린다.
+            val alarm = (tank.charging || tank.fused) && (timeSeconds * ALARM_HZ).toInt() % 2 == 0
+            val color = if (alarm) ALARM_COLOR else catalog.palette.colorOf(tank.colorSlot)
             batch.draw(
                 region = catalog.tankSprite(tank),
                 x = centerX - spriteSize * 0.5f,
@@ -505,6 +513,10 @@ class WorldRenderer(
     }
 
     private companion object {
+        /** 위험을 알리는 깜빡임. */
+        const val ALARM_HZ = 12f
+        const val ALARM_COLOR = 0xFF4A3A
+
         const val CONCEALED_ALPHA = 0.35f
 
         const val YOU = "YOU"

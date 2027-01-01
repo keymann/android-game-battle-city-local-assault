@@ -577,7 +577,7 @@ class GameHost(
         val slot = view.slots.getOrNull(view.localSlot)?.takeIf { it.connected } ?: return null
         return PlayerProfile(
             name = PlayerProfile.sanitize(slot.name, slot.index),
-            type = Tank.Type.entries.getOrElse(slot.tankType) { Tank.Type.ATTACK },
+            type = Tank.Type.playable(slot.tankType),
             colorIndex = slot.colorIndex,
         )
     }

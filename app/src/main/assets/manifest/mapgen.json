@@ -36,6 +36,35 @@
     "object": [1, 3]
   },
 
+  "layouts": {
+    "comment": "맵마다 공통 규칙에서 바꾸는 것만 적는다. 모양은 map/LayoutStamps.kt 가 찍고 여기서는 밀도 · 바닥 · 색을 정한다. FIELD 는 공통 규칙 그대로다.",
+    "RIVER": {
+      "biome": "GRASS",
+      "densityTargets": { "water": [0.09, 0.16], "brick": [0.12, 0.22], "permanentObstacle": [0.03, 0.08], "ice": [0.00, 0.01] }
+    },
+    "FORTRESS": {
+      "biome": "DIRT",
+      "groundTint": "#F2E2CC",
+      "densityTargets": { "brick": [0.16, 0.26], "permanentObstacle": [0.07, 0.14], "water": [0.01, 0.05], "cover": [0.03, 0.09], "ice": [0.00, 0.01] }
+    },
+    "CITY": {
+      "biome": "DIRT",
+      "groundTint": "#C4CAD6",
+      "densityTargets": { "brick": [0.20, 0.32], "permanentObstacle": [0.05, 0.12], "water": [0.01, 0.03], "cover": [0.02, 0.06], "ice": [0.00, 0.01] }
+    },
+    "JUNGLE": {
+      "biome": "GRASS",
+      "groundTint": "#CFE8C0",
+      "densityTargets": { "cover": [0.18, 0.30], "brick": [0.10, 0.18], "permanentObstacle": [0.03, 0.08], "water": [0.03, 0.08], "ice": [0.00, 0.01] },
+      "clusterSize": { "forest": [6, 18] }
+    },
+    "GLACIER": {
+      "biome": "DIRT",
+      "groundTint": "#BFD9F2",
+      "densityTargets": { "ice": [0.16, 0.30], "brick": [0.12, 0.20], "permanentObstacle": [0.06, 0.12], "water": [0.02, 0.06], "cover": [0.02, 0.06] }
+    }
+  },
+
   "zones": {
     "comment": "가이드 §6. 예약 구역과 스폰 규칙.",
     "spawnClearRadius": 1,
