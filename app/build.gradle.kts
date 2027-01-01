@@ -1,7 +1,19 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
 }
+
+fun loadProperties(file: File) = Properties().apply {
+    if (file.isFile) file.inputStream().use { load(it) }
+}
+
+// 서명 키는 저장소 밖에 둔다. 위치는 커밋하지 않는 local.properties 가 알려 준다.
+// 없으면 예전처럼 서명하지 않은 APK 가 나온다.
+val signingProperties: Properties? = loadProperties(rootProject.file("local.properties"))
+    .getProperty("battlecity.keystoreProperties")
+    ?.let { loadProperties(file(it)) }
 
 android {
     namespace = "com.kophas.battlecity"
@@ -36,12 +48,24 @@ android {
         }
     }
 
+    signingConfigs {
+        signingProperties?.let { properties ->
+            create("release") {
+                storeFile = file(properties.getProperty("storeFile"))
+                storePassword = properties.getProperty("storePassword")
+                keyAlias = properties.getProperty("keyAlias")
+                keyPassword = properties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             isJniDebuggable = true
         }
         release {
             isMinifyEnabled = true
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
