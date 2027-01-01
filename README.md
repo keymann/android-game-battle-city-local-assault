@@ -246,6 +246,18 @@ OpenGL ES 폴백 경로를 강제로 확인하려면:
 adb shell am start -n com.kophas.battlecity/.MainActivity --ez preferVulkan false
 ```
 
+### 릴리즈 빌드
+
+서명 키는 저장소에 없다. 키가 있는 기기에서는 `local.properties` 에 설정 파일의 위치를 적는다.
+
+```properties
+battlecity.keystoreProperties=/저장소/밖/keystore.properties
+```
+
+그 파일에는 `storeFile` · `storePassword` · `keyAlias` · `keyPassword` 를 적는다.
+`./gradlew :app:assembleRelease` 를 돌리면 `app/build/outputs/apk/release/app-release.apk` 가 나온다.
+설정이 없으면 서명하지 않은 APK 가 나온다.
+
 ---
 
 ## 프로젝트 구조

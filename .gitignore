@@ -10,3 +10,9 @@ __pycache__/
 
 # 손으로 빌드해 둔 설치용 APK. 결과물이라 저장소에 넣지 않는다.
 release/
+
+# 릴리즈 서명 키. 공개되면 누구나 같은 서명으로 업데이트를 만들 수 있다.
+keystore.properties
+*.p12
+*.jks
+*.keystore
