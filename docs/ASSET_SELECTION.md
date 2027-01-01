@@ -11,6 +11,7 @@
 |---|---|---:|
 | 바닥 / 벽돌 / 강철 / 물 / 숲 / 얼음 / 본진 / 소품 | `assets/sprites/terrain` | 48 |
 | 탱크 (플레이어 3종 · COM 3종 × 4방향) | `assets/sprites/tanks` | 24 |
+| COM 전용 탱크 (4종 × 4방향, `tools/draw_monsters.py` 로 그림) | `assets/sprites/monsters` | 16 |
 | 포탄 · 총구 화염 · 피격 · 폭발 · 방어막 · 대시 · 스폰 | `assets/sprites/effects` | 32 |
 | HUD 아이콘 | `assets/hud/components` | 16 |
 | 비트맵 폰트 (A~Z, 0~9) | `assets/font` | 75 |
