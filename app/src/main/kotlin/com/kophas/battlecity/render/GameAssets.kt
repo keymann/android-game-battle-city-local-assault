@@ -17,7 +17,7 @@ import java.nio.ByteOrder
  *
  * 반드시 렌더 스레드에서 호출해야 한다. EGL 컨텍스트가 스레드에 묶여 있기 때문이다.
  */
-class GameAssets private constructor(
+class GameAssets internal constructor(
     val manifest: AssetManifest,
     /** 랜덤 맵 생성 규칙. (assets/RANDOM_MAP_ASSET_GUIDE.md) */
     val mapGen: com.kophas.battlecity.map.MapGenProfile,

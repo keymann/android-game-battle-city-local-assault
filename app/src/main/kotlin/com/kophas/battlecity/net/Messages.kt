@@ -61,7 +61,7 @@ object Messages {
             .byte(value.tankType)
             .byte(value.colorIndex)
 
-    fun readJoinAck(reader: PacketReader) = JoinAck(reader.byte(), reader.byte(), reader.byte())
+    fun readJoinAck(reader: PacketReader) = JoinAck(readSeat(reader), reader.byte(), reader.byte())
 
     // --- 로비 -------------------------------------------------------------
 
@@ -114,9 +114,10 @@ object Messages {
         val maxActive = reader.byte()
         val ruleFlags = reader.byte()
         val count = reader.byte()
+        if (count > Protocol.MAX_PLAYERS) throw MalformedPacketException("자리 수 $count")
         val slots = ArrayList<LobbySlot>(count)
         repeat(count) {
-            val index = reader.byte()
+            val index = readSeat(reader)
             val name = reader.text()
             val type = reader.byte()
             val color = reader.byte()
@@ -186,6 +187,13 @@ object Messages {
         val friendlyFire: Boolean = true,
         val maxActiveEnemies: Int = 0,
         val baseProtection: Boolean = true,
+        /**
+         * 이 판에 들어온 로비 자리. 한 자리가 한 비트다.
+         *
+         * 참가자가 마지막 로비 현황으로 짐작하면, START 를 기다리는 사이 누가 나갔을 때
+         * 방장과 자리 번호가 밀린다.
+         */
+        val seats: Int = (1 shl playerCount) - 1,
     )
 
     fun writeStart(writer: PacketWriter, value: Start): PacketWriter =
@@ -198,6 +206,7 @@ object Messages {
             .byte(value.mapSize)
             .byte(value.maxActiveEnemies)
             .byte(flags(value.friendlyFire, value.baseProtection, false))
+            .byte(value.seats)
 
     fun readStart(reader: PacketReader): Start {
         val seed = reader.long()
@@ -208,6 +217,12 @@ object Messages {
         val mapSize = reader.byte()
         val maxActive = reader.byte()
         val rules = reader.byte()
+        val seats = reader.byte()
+        if (playerCount !in 1..Protocol.MAX_PLAYERS || seats ushr Protocol.MAX_PLAYERS != 0 ||
+            Integer.bitCount(seats) != playerCount
+        ) {
+            throw MalformedPacketException("인원 $playerCount 자리 $seats")
+        }
         return Start(
             seed = seed,
             stageIndex = stageIndex,
@@ -218,6 +233,7 @@ object Messages {
             friendlyFire = rules and 1 != 0,
             maxActiveEnemies = maxActive,
             baseProtection = rules and 2 != 0,
+            seats = seats,
         )
     }
 
@@ -269,6 +285,8 @@ object Messages {
         val specialActive: Boolean,
         /** 특수기가 찬 정도 0..1. 참가자 화면의 SPECIAL 버튼이 이것으로 차오른다. */
         val specialReady: Float = 1f,
+        /** 쏜 횟수의 아래 세 비트. 나오자마자 부딪혀 스냅샷에 못 실린 포탄도 이것으로 안다. */
+        val shots: Int = 0,
     )
 
     data class ProjectileState(
@@ -328,7 +346,7 @@ object Messages {
                 .byte((tank.slot + 1) or (tank.faction shl 4) or (tank.type shl 5))
                 .position(tank.x)
                 .position(tank.y)
-                .byte(tank.direction or (if (tank.specialActive) 0x10 else 0))
+                .byte(tank.direction or (if (tank.specialActive) 0x10 else 0) or (tank.shots shl 5))
                 .byte(tank.hp)
                 .byte((tank.specialReady.coerceIn(0f, 1f) * 255f).toInt())
         }
@@ -379,6 +397,7 @@ object Messages {
                 hp = hp,
                 specialActive = heading and 0x10 != 0,
                 specialReady = specialReady,
+                shots = heading ushr 5,
             )
         }
 
@@ -422,6 +441,13 @@ object Messages {
 
     // ---------------------------------------------------------------------
 
+    /** 자리 번호는 배열을 짚는 데 쓰인다. 벗어난 값은 여기서 막는다. */
+    private fun readSeat(reader: PacketReader): Int {
+        val seat = reader.byte()
+        if (seat >= Protocol.MAX_PLAYERS) throw MalformedPacketException("자리 $seat")
+        return seat
+    }
+
     private fun flags(a: Boolean, b: Boolean, c: Boolean): Int =
         (if (a) 1 else 0) or (if (b) 2 else 0) or (if (c) 4 else 0)
 
@@ -440,6 +466,10 @@ object Messages {
         Protocol.header(writer, Protocol.Type.PONG).long(stamp)
 
     fun readStamp(reader: PacketReader): Long = reader.long()
+
+    /** 살아 있다는 신호. 결과 화면에 있는지도 실어 [writePresence] 한 장을 잃어도 메운다. */
+    fun writeHeartbeat(writer: PacketWriter, present: Boolean): PacketWriter =
+        Protocol.header(writer, Protocol.Type.HEARTBEAT).bool(present)
 
     /** 결과 화면에 있는지. 방장이 PLAY AGAIN 을 열어 둘지 정하는 데 쓴다. */
     fun writePresence(writer: PacketWriter, present: Boolean): PacketWriter =

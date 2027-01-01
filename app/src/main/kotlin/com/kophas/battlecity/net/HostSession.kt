@@ -74,6 +74,14 @@ class HostSession(
     private val awaitingStart = HashSet<Int>()
     private var lastStartMs = 0L
 
+    /**
+     * 실제로 내보낸 START. 다시 보낼 때는 반드시 이것을 쓴다.
+     *
+     * [pendingStart] 는 다음 판 준비로 언제든 바뀐다. 그것을 다시 보내면 늦게 받은 사람만
+     * 다른 seed 로 다른 맵을 연다.
+     */
+    private var sentStart: Messages.Start? = null
+
     /** 자리 번호 -> 마지막으로 받아들인 입력의 틱. 뒤바뀌어 온 옛 입력을 거른다. */
     private val lastInputTick = HashMap<Int, Long>()
 
@@ -125,10 +133,12 @@ class HostSession(
         if (lobby.tickCountdown()) {
             val start = pendingStart.copy(
                 playerCount = lobby.connectedCount,
+                seats = lobby.slots.filter { it.connected }.fold(0) { mask, slot -> mask or (1 shl slot.index) },
                 // 앞 판의 시작 틱보다도 커야 한다. 스냅샷 없이 끝난 판이 있을 수 있다.
                 startTick = maxOf(lastSnapshotTick, pendingStart.startTick) + 1,
             )
             pendingStart = start
+            sentStart = start
             inResult.clear()
             lastInputTick.clear()
             awaitingStart.clear()
@@ -163,14 +173,15 @@ class HostSession(
      * 로비를 거치지 않는다. 결과 화면에 남아 있다는 것 자체가 "다시 하겠다" 는
      * 뜻이므로 준비를 다시 누르게 할 이유가 없다. 떠난 사람은 애초에 세지 않는다.
      *
+     * @param prepare 떠난 사람을 뺀 뒤, 세기 전에 부른다. 맵은 인원에 따라 달라지므로
+     *   그 전에 만들면 남은 사람이 만든 맵과 어긋난다.
      * @return 다음 판을 열었으면 true. 남은 사람이 없어 못 열면 false.
      */
-    fun playAgain(now: Long): Boolean {
+    fun playAgain(now: Long, prepare: () -> Unit = {}): Boolean {
         val staying = inResult.filter { lobby.slots.getOrNull(it)?.connected == true }
         if (staying.isEmpty()) return false
 
         lobby.reopen(now)
-        for (slot in staying) lobby.markReady(slot, true)
         // 결과 화면에 남지 않은 사람은 이번 판에서 빠진다. 준비를 기다리지 않는다.
         for (slot in lobby.slots) {
             if (!slot.connected || slot.host || slot.index in staying) continue
@@ -181,6 +192,8 @@ class HostSession(
             forget(slot.index)
         }
         inResult.clear()
+        prepare()
+        for (slot in staying) lobby.markReady(slot, true)
         broadcastLobby(now, force = true)
         return requestStart()
     }
@@ -209,11 +222,16 @@ class HostSession(
         listener?.onPlayerLeft(slot)
     }
 
+    private fun markPresence(slot: Int, present: Boolean) {
+        if (present) inResult += slot else inResult -= slot
+    }
+
     private fun resendStart(now: Long) {
+        val start = sentStart ?: return
         if (!lobby.started || awaitingStart.isEmpty()) return
         if (now - lastStartMs < Protocol.START_RETRY_MS) return
         lastStartMs = now
-        val packet = Messages.writeStart(writer, pendingStart)
+        val packet = Messages.writeStart(writer, start)
         for (slot in awaitingStart) peers[slot]?.let { send(it, packet) }
     }
 
@@ -250,7 +268,10 @@ class HostSession(
                 }
             }
 
-            Protocol.Type.HEARTBEAT -> slotOf(from)?.let { lobby.touch(it, now) }
+            Protocol.Type.HEARTBEAT -> slotOf(from)?.let { slot ->
+                lobby.touch(slot, now)
+                markPresence(slot, Messages.readPresence(reader))
+            }
 
             // 온 그대로 되돌린다. 해석은 보낸 쪽이 한다.
             Protocol.Type.PING -> send(from, Messages.writePong(writer, Messages.readStamp(reader)))
@@ -262,7 +283,7 @@ class HostSession(
 
             Protocol.Type.PRESENCE -> slotOf(from)?.let { slot ->
                 lobby.touch(slot, now)
-                if (Messages.readPresence(reader)) inResult += slot else inResult -= slot
+                markPresence(slot, Messages.readPresence(reader))
             }
 
             Protocol.Type.LEAVE -> slotOf(from)?.let { slot ->

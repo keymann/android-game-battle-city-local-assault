@@ -37,11 +37,9 @@ class BattleSounds(
     override fun onEnemyAppeared() = play(AudioDirector.Event.ENEMY_SPAWN)
 
     override fun onFired(tank: Tank) {
-        onShotHeard()
+        play(AudioDirector.Event.TANK_FIRE)
         vibrateIfMine(tank, AudioDirector.Haptic.TANK_FIRE)
     }
-
-    override fun onShotHeard() = play(AudioDirector.Event.TANK_FIRE)
 
     override fun onSteelHit(x: Float, y: Float) = play(AudioDirector.Event.BULLET_HIT_STEEL)
 

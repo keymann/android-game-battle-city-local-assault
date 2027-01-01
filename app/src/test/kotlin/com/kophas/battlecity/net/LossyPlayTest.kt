@@ -128,6 +128,17 @@ class LossyPlayTest {
         assertTrue(starts.received[1].startTick > 90L)
     }
 
+    @Test
+    fun `끝난 판에 다음 판 장면이 얹히지 않는다`() {
+        val client = joined(50213)
+        countDown()
+        pump(client)
+        host.sendSnapshot(snapshot(tick = 90L, phase = 1))
+        host.sendSnapshot(snapshot(tick = 93L, phase = 0))
+        pump(client)
+        assertEquals(90L, client.latest?.tick)
+    }
+
     // --- 순서와 중복 -------------------------------------------------------
 
     @Test
@@ -285,6 +296,53 @@ class LossyPlayTest {
         hostWorld.despawn(tank)
         sync()
         assertTrue("터졌다", Explosion.Kind.TANK in effectKinds())
+    }
+
+    private inner class Heard : GameWorld.Listener {
+        var fired = 0
+        var hits = 0
+        var destroyed = 0
+
+        override fun onFired(tank: Tank) {
+            fired++
+        }
+
+        override fun onProjectileHit(x: Float, y: Float) {
+            hits++
+        }
+
+        override fun onTankDestroyed(tank: Tank, killerId: Int) {
+            destroyed++
+        }
+    }
+
+    @Test
+    fun `벽에 붙어 쏜 포탄도 소리와 연출이 난다`() {
+        val heard = Heard().also { clientWorld.listener = it }
+        val tank = spawn()
+        for (y in 4..5) hostWorld.map.setType(6, y, TileType.BRICK)
+        sync()
+        // 쏘고 나서 세계가 돈 뒤에야 담긴다. 포탄은 이미 벽에 부딪혀 사라졌다.
+        hostWorld.fire(tank)
+        repeat(3) { hostWorld.update(1f / 60f) }
+        val shot = sync()
+        assertTrue("포탄은 실리지 않았다", shot.projectiles.isEmpty())
+        assertEquals(1, heard.fired)
+        assertEquals(1, heard.hits)
+        assertTrue(Explosion.Kind.MUZZLE in effectKinds())
+    }
+
+    @Test
+    fun `몇 장을 잃어도 살아 있는 탱크가 터지지 않는다`() {
+        val heard = Heard().also { clientWorld.listener = it }
+        val tank = spawn()
+        sync()
+        sync()
+        // 대시(448px/s)로 0.4초 달린 만큼 옮겨 갔다.
+        tank.x += 180f
+        tick += 21
+        sync()
+        assertEquals(0, heard.destroyed)
     }
 
     @Test

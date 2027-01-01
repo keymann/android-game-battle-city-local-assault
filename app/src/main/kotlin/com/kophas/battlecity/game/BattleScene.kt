@@ -226,23 +226,28 @@ class BattleScene(
      * Host 는 START 에 **이번 판** 해시를 실어야 한다. 판을 연 뒤에 해시를 담으면
      * 이미 늦고, 판을 열기 전 해시는 지난 판 것이다. 만들어 둔 스테이지는 판을 열 때
      * 그대로 쓰므로 같은 맵을 두 번 만들지 않는다.
+     *
+     * @param room 이번 판의 규칙. [BattleScene.room] 은 판을 열 때에야 바뀌므로, 그것을
+     *   쓰면 방장이 방금 고른 맵 크기가 해시에 들어가지 않는다.
      */
-    fun prepareStage(seed: Long, stageIndex: Int, playerCount: Int): Long {
-        val key = Triple(seed, stageIndex, playerCount)
+    fun prepareStage(seed: Long, stageIndex: Int, playerCount: Int, room: RoomSettings): Long {
+        val grid = room.gridPlayerCount(playerCount)
+        val key = Triple(seed, stageIndex, grid)
         if (preparedKey != key) {
-            preparedStage = generator.generate(seed, room.gridPlayerCount(playerCount), stageIndex)
+            preparedStage = generator.generate(seed, grid, stageIndex)
             preparedKey = key
         }
         return preparedStage?.gridHash ?: 0L
     }
 
     private fun takeStage(seed: Long, stageIndex: Int, playerCount: Int): StageData {
-        val key = Triple(seed, stageIndex, playerCount)
+        // 맵 크기는 방 설정이 한 단계 좁히거나 넓힌다.
+        val grid = room.gridPlayerCount(playerCount)
+        val key = Triple(seed, stageIndex, grid)
         val ready = preparedStage?.takeIf { preparedKey == key }
         preparedStage = null
         preparedKey = null
-        // 맵 크기는 방 설정이 한 단계 좁히거나 넓힌다.
-        return ready ?: generator.generate(seed, room.gridPlayerCount(playerCount), stageIndex)
+        return ready ?: generator.generate(seed, grid, stageIndex)
     }
 
     /** Host 가 정한 seed 로 판을 다시 연다. Client 가 START 를 받았을 때 부른다. */

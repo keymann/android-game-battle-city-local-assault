@@ -2,6 +2,7 @@ package com.kophas.battlecity.net
 
 import com.kophas.battlecity.core.Constants
 import com.kophas.battlecity.core.Direction
+import com.kophas.battlecity.gameplay.BalanceConfig
 import com.kophas.battlecity.gameplay.Explosion
 import com.kophas.battlecity.gameplay.GameWorld
 import com.kophas.battlecity.gameplay.Projectile
@@ -39,8 +40,14 @@ class RemoteEffects {
         last = next
         if (before == null) return
 
+        // 너무 오래 끊겼으면 누가 누구인지 가릴 수 없다. 틀린 폭발을 내느니 건너뛴다.
+        if (next.tick - before.tick > SnapshotBridge.MAX_GAP_TICKS) {
+            base(world, before, next)
+            return
+        }
+
         val broken = brokenCells(world, next)
-        tanks(world, before, next)
+        tanks(world, before, next, broken)
         projectiles(world, before, next, broken)
         broken.forEach { world.listener?.onBrickDestroyed(it % world.map.cellsX, it / world.map.cellsX) }
         base(world, before, next)
@@ -53,12 +60,18 @@ class RemoteEffects {
 
     // --- 탱크 -------------------------------------------------------------
 
-    private fun tanks(world: GameWorld, before: Messages.Snapshot, next: Messages.Snapshot) {
+    private fun tanks(
+        world: GameWorld,
+        before: Messages.Snapshot,
+        next: Messages.Snapshot,
+        broken: List<Int>,
+    ) {
+        val ticks = next.tick - before.tick
         val old = before.tanks.associateBy { it.id }
         val now = next.tanks.associateBy { it.id }
 
         for (gone in before.tanks) {
-            if (SnapshotBridge.isSameTank(gone, now[gone.id])) continue
+            if (SnapshotBridge.isSameTank(gone, now[gone.id], ticks)) continue
             val half = Tank.SIZE * 0.5f
             world.spawnExplosion(Explosion.Kind.TANK, gone.x + half, gone.y + half, Tank.SIZE * 1.6f)
             // 세계의 탱크는 아직 앞 상태 그대로다. 소리 쪽이 누구였는지 물어볼 수 있다.
@@ -67,7 +80,7 @@ class RemoteEffects {
 
         for (state in next.tanks) {
             val previous = old[state.id]
-            if (previous == null || !SnapshotBridge.isSameTank(previous, state)) {
+            if (previous == null || !SnapshotBridge.isSameTank(previous, state, ticks)) {
                 val half = Tank.SIZE * 0.5f
                 world.spawnExplosion(Explosion.Kind.SPAWN, state.x + half, state.y + half, Tank.SIZE)
                 if (state.faction == Tank.Faction.ENEMY.ordinal) world.listener?.onEnemyAppeared()
@@ -77,6 +90,7 @@ class RemoteEffects {
             if (state.hp < previous.hp) {
                 world.listener?.onTankDamaged(tank, previous.hp - state.hp, NOBODY)
             }
+            shots(world, tank, previous, state, before, next, broken)
             if (state.specialActive && !previous.specialActive) {
                 world.listener?.onSpecialActivated(tank, tank.special)
             }
@@ -91,38 +105,61 @@ class RemoteEffects {
         next: Messages.Snapshot,
         broken: List<Int>,
     ) {
-        val old = before.projectiles.associateBy { it.id }
+        val ticks = next.tick - before.tick
         val now = next.projectiles.associateBy { it.id }
 
         for (gone in before.projectiles) {
-            if (!SnapshotBridge.isSameProjectile(gone, now[gone.id])) impact(world, gone, broken)
-        }
-        for (shot in next.projectiles) {
-            val previous = old[shot.id]
-            if (previous == null || !SnapshotBridge.isSameProjectile(previous, shot)) launch(world, shot)
+            if (!SnapshotBridge.isSameProjectile(gone, now[gone.id], ticks)) impact(world, gone, broken)
         }
     }
 
-    private fun launch(world: GameWorld, shot: Messages.ProjectileState) {
-        val direction = Direction.VALUES[shot.direction.coerceIn(0, 3)]
-        val x = shot.x + Projectile.SIZE * 0.5f
-        val y = shot.y + Projectile.SIZE * 0.5f
-        val shooter = world.tanks
-            .filter { it.alive && it.direction == direction }
-            .minByOrNull { abs(it.centerX - x) + abs(it.centerY - y) }
-            ?.takeIf { abs(it.centerX - x) + abs(it.centerY - y) < SHOOTER_REACH }
+    /**
+     * 쏜 횟수가 늘었다. 포탄이 아니라 횟수를 보는 까닭은, 벽에 붙어 쏘면 포탄이 나온 틱에
+     * 부딪혀 어느 스냅샷에도 실리지 않기 때문이다.
+     */
+    private fun shots(
+        world: GameWorld,
+        tank: Tank,
+        previous: Messages.TankState,
+        state: Messages.TankState,
+        before: Messages.Snapshot,
+        next: Messages.Snapshot,
+        broken: List<Int>,
+    ) {
+        val fired = (state.shots - previous.shots) and SnapshotBridge.SHOT_MASK
+        if (fired == 0) return
 
-        if (shooter == null) {
-            // 누가 쐈는지 모를 만큼 멀리 나갔다. 포탄 자리에서 불꽃이 나면 더 이상하다.
-            world.listener?.onShotHeard()
-            return
+        val pierced = tank.special == BalanceConfig.Special.PIERCING &&
+            state.specialReady < previous.specialReady
+        val direction = Direction.VALUES[state.direction.coerceIn(0, 3)]
+        val x = state.x + Tank.SIZE * 0.5f
+        val y = state.y + Tank.SIZE * 0.5f
+        world.muzzleFlash(x, y, direction)
+        if (pierced) world.listener?.onSpecialActivated(tank, tank.special)
+        if (fired > (if (pierced) 1 else 0)) world.listener?.onFired(tank)
+
+        val ticks = next.tick - before.tick
+        val old = before.projectiles.associateBy { it.id }
+        val flying = next.projectiles.any { shot ->
+            shot.direction == state.direction &&
+                old[shot.id]?.let { SnapshotBridge.isSameProjectile(it, shot, ticks) } != true &&
+                abs(shot.x - x) + abs(shot.y - y) < SHOOTER_REACH + ticks * Constants.CELL_PX * 0.5f
         }
-        world.muzzleFlash(shooter)
-        if (shot.piercing) {
-            world.listener?.onSpecialActivated(shooter, shooter.special)
-        } else {
-            world.listener?.onFired(shooter)
-        }
+        if (flying) return
+        // 날아가는 것이 없으면 나오자마자 부딪혔다. 포신 끝에서부터 더듬는다.
+        val muzzle = Tank.SIZE * 0.5f
+        val corner = Projectile.SIZE * 0.5f
+        impact(
+            world,
+            Messages.ProjectileState(
+                id = -1,
+                x = x + direction.dx * muzzle - corner,
+                y = y + direction.dy * muzzle - corner,
+                direction = state.direction,
+                piercing = pierced,
+            ),
+            broken,
+        )
     }
 
     /** 사라진 포탄이 무엇에 부딪혔는지는 나아가던 쪽 바로 앞을 보면 안다. */
@@ -185,8 +222,8 @@ class RemoteEffects {
         /** 누가 그랬는지는 스냅샷에 없다. 점수는 Host 가 따로 내려 준다. */
         const val NOBODY = -1
 
-        /** 쏜 탱크로 볼 거리. 포신 끝에서 스냅샷 한두 장만큼 날아간 거리까지다. */
-        const val SHOOTER_REACH = Constants.BLOCK_PX * 1.8f
+        /** 방금 쏜 포탄으로 볼 거리. 여기에 그 사이 날아간 거리를 더한다. */
+        const val SHOOTER_REACH = Constants.BLOCK_PX
 
         /** 사라지기 직전 자리에서 앞으로 더듬어 보는 폭. 스냅샷 한 장에 28px 을 간다. */
         const val IMPACT_STEP_PX = 8f

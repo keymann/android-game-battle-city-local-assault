@@ -61,9 +61,6 @@ class GameWorld(
         /** 포탄이 나갔다. */
         fun onFired(tank: Tank) = Unit
 
-        /** 포탄은 보이는데 누가 쐈는지 모른다. 스냅샷을 받는 쪽만 부른다. */
-        fun onShotHeard() = Unit
-
         /** 강철에 튕겼다. 부수지 못했다는 것을 알린다. */
         fun onSteelHit(x: Float, y: Float) = Unit
 
@@ -486,18 +483,21 @@ class GameWorld(
             power = power,
             piercing = piercing,
         )
+        tank.shotCount++
         return projectile
     }
 
     /** 총구 화염. 포신 끝에서 진행 방향으로 뻗는다. */
-    fun muzzleFlash(tank: Tank) {
+    fun muzzleFlash(tank: Tank) = muzzleFlash(tank.centerX, tank.centerY, tank.direction)
+
+    fun muzzleFlash(centerX: Float, centerY: Float, direction: Direction) {
         val offset = Tank.SIZE * 0.55f
         spawnExplosion(
             kind = Explosion.Kind.MUZZLE,
-            centerX = tank.centerX + tank.direction.dx * offset,
-            centerY = tank.centerY + tank.direction.dy * offset,
+            centerX = centerX + direction.dx * offset,
+            centerY = centerY + direction.dy * offset,
             size = Constants.CELL_PX * 1.5f,
-            direction = tank.direction,
+            direction = direction,
         )
     }
 

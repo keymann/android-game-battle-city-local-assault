@@ -7,7 +7,7 @@ package com.kophas.battlecity.net
  * Client 는 입력만 보내고 상태를 받아 그린다. (계획서 §4.2)
  *
  * ```
- * Client -> Host   INPUT      방향 / 발사 / 특수기            60Hz 중 바뀔 때만
+ * Client -> Host   INPUT      방향 / 발사 / 특수기            60Hz, 바뀌지 않아도
  * Host -> Client   SNAPSHOT   탱크 / 포탄 / 본진 / 점수 / 국면  20Hz
  * ```
  *
@@ -27,7 +27,8 @@ object Protocol {
      *
      * 2: 스냅샷에 바뀐 셀과 본진 보호막을 싣는다. START 에 이번 판 맵 해시를 싣는다.
      * 3: 스냅샷에 본진 남은 발수와 탱크가 고른 색을 싣는다.
-     * 4: 스냅샷에 특수기 충전량 · 끝난 까닭 · 승자를 싣는다. START 의 시작 틱이 뜻을 갖는다.
+     * 4: 스냅샷에 특수기 충전량 · 끝난 까닭 · 승자 · 쏜 횟수를 싣는다. START 의 시작 틱이 뜻을
+     *    갖고 참가한 자리가 실린다. HEARTBEAT 에 결과 화면에 있는지를 싣는다.
      */
     const val VERSION: Int = 4
 

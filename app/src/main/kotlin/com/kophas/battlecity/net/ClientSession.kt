@@ -1,5 +1,7 @@
 package com.kophas.battlecity.net
 
+import com.kophas.battlecity.gameplay.MatchState
+
 /**
  * 방에 들어가는 쪽. (계획서 §35, §36, §37)
  *
@@ -76,6 +78,9 @@ class ClientSession(
     /** 지금 판의 첫 틱. 거듭 온 START 와 지난 판 스냅샷을 이것으로 가린다. */
     private var startTick = 0L
 
+    /** 결과 화면에 있는가. HEARTBEAT 마다 함께 실어 보낸다. */
+    private var inResult = false
+
     /** 누름을 앞으로 몇 번 더 실어 보낼지. (→ [sendInput]) */
     private var fireRepeats = 0
     private var specialRepeats = 0
@@ -98,6 +103,7 @@ class ClientSession(
         this.colorIndex = colorIndex
         state = State.JOINING
         startTick = 0L
+        inResult = false
         lastHeardMs = clock()
         joinStartedMs = lastHeardMs
         sendJoin()
@@ -135,6 +141,7 @@ class ClientSession(
 
     /** 결과 화면에 있는지 알린다. 방장이 PLAY AGAIN 을 열어 둘지 정한다. (계획서 §33) */
     fun sendPresence(present: Boolean) {
+        inResult = present
         if (host == Peer.NONE) return
         send(Messages.writePresence(writer, present))
     }
@@ -252,6 +259,7 @@ class ClientSession(
                     // 지난 판 마지막 장면을 새 판에 얹으면 열리자마자 끝난 판이 된다.
                     previous = null
                     latest = null
+                    inResult = false
                     fireRepeats = 0
                     specialRepeats = 0
                     state = State.PLAYING
@@ -289,6 +297,9 @@ class ClientSession(
     private fun acceptSnapshot(snapshot: Messages.Snapshot, now: Long) {
         val newest = latest?.tick ?: (startTick - 1)
         if (snapshot.tick <= newest) return
+        // 끝난 판이 다시 움직이면 다음 판이다. 그 START 가 아직 안 왔으니 기다린다.
+        val playing = MatchState.Phase.PLAYING.ordinal
+        if (snapshot.phase == playing && latest?.let { it.phase != playing } == true) return
         previous = latest
         latest = snapshot
         lastSnapshotMs = now
@@ -316,7 +327,7 @@ class ClientSession(
     private fun heartbeat(now: Long) {
         if (now - lastHeartbeatMs < Protocol.HEARTBEAT_MS) return
         lastHeartbeatMs = now
-        send(Protocol.header(writer, Protocol.Type.HEARTBEAT))
+        send(Messages.writeHeartbeat(writer, inResult))
     }
 
     private fun disconnect() {
